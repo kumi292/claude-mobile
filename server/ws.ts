@@ -3,6 +3,10 @@ import type { WebSocket } from 'ws';
 import type { ClaudeManager } from './claude.ts';
 import type { CliManager } from './cli.ts';
 import { isAllowedKey } from './tmux.ts';
+import { listTmuxSessions, type TermManager } from './term.ts';
+import { stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { expandHome } from './claude.ts';
 import { SELECTABLE_MODES, type CliTarget, type ClientMsg, type CommandInfo, type ModelOption, type SelectableMode, type ServerMsg } from './protocol.ts';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -15,6 +19,11 @@ const reqStr = (o: Record<string, unknown>, k: string): string => {
 const reqId = (o: Record<string, unknown>, k: string): string => {
   const v = reqStr(o, k);
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(v)) throw new Error(`${k} が不正です`);
+  return v;
+};
+const reqNum = (o: Record<string, unknown>, k: string): number => {
+  const v = o[k];
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${k} が不正です`);
   return v;
 };
 const optStr = (o: Record<string, unknown>, k: string): string | null => {
@@ -47,6 +56,31 @@ export const parseClientMsg = (raw: string): ClientMsg => {
       return { type: o['type'] };
     case 'client.focus':
       return { type: 'client.focus', sessionId: optStr(o, 'sessionId') };
+    case 'tmux.list':
+      return { type: 'tmux.list' };
+    case 'tmux.new':
+      return { type: 'tmux.new', cwd: reqStr(o, 'cwd'), clientRef: reqStr(o, 'clientRef') };
+    case 'term.open': {
+      const win = o['window'];
+      if (win !== null && win !== undefined && !(typeof win === 'number' && Number.isInteger(win) && win >= 0)) throw new Error('window が不正です');
+      return {
+        type: 'term.open',
+        termId: reqId(o, 'termId'),
+        session: reqStr(o, 'session'),
+        window: typeof win === 'number' ? win : null,
+        cols: reqNum(o, 'cols'),
+        rows: reqNum(o, 'rows'),
+      };
+    }
+    case 'term.input': {
+      const data = o['data'];
+      if (typeof data !== 'string' || data.length > 64 * 1024) throw new Error('data が不正です');
+      return { type: 'term.input', termId: reqId(o, 'termId'), data };
+    }
+    case 'term.resize':
+      return { type: 'term.resize', termId: reqId(o, 'termId'), cols: reqNum(o, 'cols'), rows: reqNum(o, 'rows') };
+    case 'term.close':
+      return { type: 'term.close', termId: reqId(o, 'termId') };
     case 'live.open':
       return { type: 'live.open', sessionId: optStr(o, 'sessionId'), cwd: optStr(o, 'cwd'), mode: parseMode(optStr(o, 'mode')), clientRef: reqStr(o, 'clientRef') };
     case 'live.takeover':
@@ -138,7 +172,7 @@ export const createHub = () => {
 };
 
 /** 接続ごとの状態 (切断時に監視を解除するため) */
-export type ConnCtx = { readonly watching: Set<string>; focus: string | null };
+export type ConnCtx = { readonly watching: Set<string>; readonly terms: Set<string>; focus: string | null };
 export type ListCommands = (cwd: string) => Promise<{ commands: CommandInfo[]; models: ModelOption[] }>;
 
 export const handleClientMsg = async (
@@ -149,8 +183,44 @@ export const handleClientMsg = async (
   ctx: ConnCtx,
   listCommands: ListCommands,
   refreshUsage: () => Promise<void>,
+  term: TermManager,
 ): Promise<void> => {
   switch (msg.type) {
+    case 'tmux.list':
+      return reply({ type: 'tmux.sessions', items: await listTmuxSessions() });
+    case 'tmux.new': {
+      const dir = resolve(homedir(), expandHome(msg.cwd));
+      const st = await stat(dir).catch(() => null);
+      if (st === null || !st.isDirectory()) throw new Error(`ディレクトリがありません: ${msg.cwd}`);
+      return reply({ type: 'tmux.created', clientRef: msg.clientRef, session: await term.newShell(dir) });
+    }
+    case 'term.open':
+      ctx.terms.add(msg.termId);
+      try {
+        await term.open({
+          id: msg.termId,
+          session: msg.session,
+          window: msg.window,
+          cols: msg.cols,
+          rows: msg.rows,
+          onData: (data) => reply({ type: 'term.data', termId: msg.termId, data }),
+          onExit: (message) => {
+            ctx.terms.delete(msg.termId);
+            reply({ type: 'term.exit', termId: msg.termId, message });
+          },
+        });
+      } catch (e) {
+        ctx.terms.delete(msg.termId);
+        reply({ type: 'term.exit', termId: msg.termId, message: e instanceof Error ? e.message : String(e) });
+      }
+      return;
+    case 'term.input':
+      return term.input(msg.termId, msg.data);
+    case 'term.resize':
+      return term.resize(msg.termId, msg.cols, msg.rows);
+    case 'term.close':
+      ctx.terms.delete(msg.termId);
+      return term.close(msg.termId);
     case 'client.focus':
       ctx.focus = msg.sessionId;
       return;

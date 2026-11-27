@@ -22,6 +22,18 @@ export type BgItem = {
   url: string | null; // アーティファクトのURL
 };
 
+/** tmux のウィンドウ (アクティブなペインのコマンド・ディレクトリ) */
+export type TmuxWindowInfo = { index: number; name: string; active: boolean; panes: number; command: string; cwd: string };
+/** tmux セッション (アプリの表示用セッションを除く) */
+export type TmuxSessionInfo = {
+  name: string;
+  createdAt: number;
+  activityAt: number;
+  attachedClients: number; // PC 等から接続中のクライアント数
+  cwd: string | null;
+  windows: TmuxWindowInfo[];
+};
+
 /** CLI の処理中表示 例: "✶ Razzle-dazzling… (15s · ↓ 1.1k tokens)" */
 export type SpinnerInfo = { word: string; elapsed: string | null; tokens: string | null; detail: string | null };
 
@@ -111,6 +123,13 @@ export type ClientMsg =
   | { type: 'cli.watch'; sessionId: string }
   | { type: 'cli.commands'; sessionId: string }
   | { type: 'cli.expandSuggestion'; sessionId: string }
+  | { type: 'tmux.list' }
+  | { type: 'tmux.new'; cwd: string; clientRef: string }
+  // termId: クライアントが決める端末ID。window: 開くウィンドウ番号 (null なら現在のもの)
+  | { type: 'term.open'; termId: string; session: string; window: number | null; cols: number; rows: number }
+  | { type: 'term.input'; termId: string; data: string }
+  | { type: 'term.resize'; termId: string; cols: number; rows: number }
+  | { type: 'term.close'; termId: string }
   | { type: 'cli.subagent'; sessionId: string; agentId: string }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string }
   | { type: 'cli.stopTask'; sessionId: string; taskId: string }
@@ -152,6 +171,10 @@ export type ServerMsg =
   | { type: 'cli.state'; cli: CliState }
   | { type: 'cli.ended'; sessionId: string }
   | { type: 'cli.suggestionText'; sessionId: string; text: string }
+  | { type: 'tmux.sessions'; items: TmuxSessionInfo[] }
+  | { type: 'tmux.created'; clientRef: string; session: string }
+  | { type: 'term.data'; termId: string; data: string }
+  | { type: 'term.exit'; termId: string; message: string }
   | { type: 'cli.subagent'; sessionId: string; agentId: string; messages: UiMessage[] }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string; text: string; truncated: boolean }
   | { type: 'cli.commands'; sessionId: string; items: CommandInfo[]; models: ModelOption[] }

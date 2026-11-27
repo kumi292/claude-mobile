@@ -4,6 +4,7 @@ import { checkAuth, login, type AuthState } from './api.ts';
 import { Chat } from './Chat.tsx';
 import { CliChat, PaneOnly } from './CliChat.tsx';
 import { SessionList } from './SessionList.tsx';
+import { TerminalView } from './Terminal.tsx';
 import { useSocket, type Send } from './socket.ts';
 import { initialStore, reducer, type Store } from './store.ts';
 
@@ -43,7 +44,14 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
   const storeRef = useRef<Store>(store);
   storeRef.current = store;
 
-  const send = useSocket(dispatch, (s) => void s({ type: 'sessions.list' }), onUnauthorized);
+  const send = useSocket(
+    dispatch,
+    (s) => {
+      s({ type: 'sessions.list' });
+      s({ type: 'tmux.list' });
+    },
+    onUnauthorized,
+  );
 
   const request = (make: (clientRef: string) => Parameters<Send>[0], what: string): void => {
     const clientRef = crypto.randomUUID();
@@ -170,6 +178,22 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
             requestScreen={() => void send({ type: 'cli.screen', target: { paneId: route.paneId } })}
           />
         );
+      case 'term':
+        return (
+          <TerminalView
+            key={`${route.session}:${route.window ?? ''}`}
+            session={route.session}
+            window={route.window}
+            cwd={store.tmuxSessions?.find((t) => t.name === route.session)?.cwd ?? null}
+            home={store.home}
+            connected={store.conn === 'open'}
+            send={send}
+            onBack={() => {
+              back();
+              send({ type: 'tmux.list' });
+            }}
+          />
+        );
       case 'sdk': {
         // Phase 2 の SDK 方式 (現在は一覧から開けない。残置)
         const liveId = store.current;
@@ -214,6 +238,10 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
             onNew={(cwd) => request((clientRef) => ({ type: 'cli.new', cwd, clientRef }), '起動')}
             onOpenRunning={(sessionId) => dispatch({ type: 'route', route: { kind: 'cli', sessionId } })}
             onResume={(sessionId) => request((clientRef) => ({ type: 'cli.resume', sessionId, clientRef }), '再開')}
+            tmuxSessions={store.tmuxSessions}
+            onRefreshTmux={() => void send({ type: 'tmux.list' })}
+            onNewShell={(cwd) => request((clientRef) => ({ type: 'tmux.new', cwd, clientRef }), '起動')}
+            onOpenTmux={(session) => dispatch({ type: 'route', route: { kind: 'term', session, window: null } })}
           />
         );
     }

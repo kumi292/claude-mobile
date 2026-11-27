@@ -1,4 +1,4 @@
-import type { CliState, CliTarget, CommandInfo, ModelOption, PlanUsage, LiveState, ServerMsg, SessionSummary, UiMessage } from '../../server/protocol.ts';
+import type { CliState, CliTarget, CommandInfo, ModelOption, PlanUsage, LiveState, ServerMsg, SessionSummary, TmuxSessionInfo, UiMessage } from '../../server/protocol.ts';
 
 export type Conn = 'connecting' | 'open' | 'closed';
 
@@ -18,7 +18,7 @@ export type CliView = {
 export type Screen = { target: CliTarget; text: string; width: number; at: number };
 
 /** 表示中の画面 */
-export type Route = { kind: 'list' } | { kind: 'cli'; sessionId: string } | { kind: 'pane'; paneId: string } | { kind: 'sdk' };
+export type Route = { kind: 'list' } | { kind: 'cli'; sessionId: string } | { kind: 'pane'; paneId: string } | { kind: 'sdk' } | { kind: 'term'; session: string; window: number | null };
 
 export type Store = {
   route: Route;
@@ -34,6 +34,7 @@ export type Store = {
   conn: Conn;
   home: string;
   sessions: SessionSummary[] | null;
+  tmuxSessions: TmuxSessionInfo[] | null;
   lives: Record<string, LiveView>;
   current: string | null; // 表示中の liveId
   pendingOpen: string | null; // 応答待ちの live.open の clientRef
@@ -62,6 +63,7 @@ export const initialStore: Store = {
   conn: 'connecting',
   home: '',
   sessions: null,
+  tmuxSessions: null,
   lives: {},
   current: null,
   pendingOpen: null,
@@ -106,6 +108,13 @@ const onServer = (s: Store, msg: ServerMsg): Store => {
       return { ...s, taskOutputs: { ...s.taskOutputs, [`${msg.sessionId}:${msg.taskId}`]: { text: msg.text, truncated: msg.truncated } } };
     case 'cli.commands':
       return { ...s, commands: { ...s.commands, [msg.sessionId]: msg.items }, models: { ...s.models, [msg.sessionId]: msg.models } };
+    case 'tmux.sessions':
+      return { ...s, tmuxSessions: msg.items };
+    case 'tmux.created':
+      return msg.clientRef === s.pendingOpen ? { ...s, pendingOpen: null, route: { kind: 'term', session: msg.session, window: null } } : s;
+    case 'term.data':
+    case 'term.exit':
+      return s; // socket.ts で端末に直接渡す
     case 'cli.suggestionText':
       return { ...s, expandedSuggestion: { sessionId: msg.sessionId, text: msg.text, at: Date.now() } };
     case 'cli.ended':

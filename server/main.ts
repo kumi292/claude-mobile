@@ -15,6 +15,7 @@ import { createUsageWatcher } from './usage.ts';
 import fastifyMultipart from '@fastify/multipart';
 import { completeDirs } from './dirs.ts';
 import { createPusher, parseSubscription } from './push.ts';
+import { createTermManager } from './term.ts';
 import type { ConnCtx } from './ws.ts';
 import { startHookServer } from './hooks.ts';
 import { captureLoginEnv } from './login-env.ts';
@@ -41,6 +42,7 @@ const cli = createCliManager({
   isSdkSession: (sid) => claude.sdkSessionIds().has(sid),
   notify: pusher.notify,
 });
+const term = createTermManager({ env: loginEnv, log: app.log });
 const usage = createUsageWatcher({
   claudePath: config.claudePath,
   env: loginEnv,
@@ -175,9 +177,23 @@ app.register(async (scope) => {
     cli.states().forEach((c) => hub.send(socket, { type: 'cli.state', cli: c }));
     const u = usage.current();
     if (u !== null) hub.send(socket, { type: 'usage', usage: u });
-    const ctx: ConnCtx = { watching: new Set<string>(), focus: null };
+    const ctx: ConnCtx = { watching: new Set<string>(), terms: new Set<string>(), focus: null };
     conns.add(ctx);
+    // 応答のない接続 (iPhone がバックグラウンドで通信を止めた等) を切る。切断で端末も閉じ、tmux はスマホ未接続の扱いに戻る
+    let alive = true;
+    socket.on('pong', () => (alive = true));
+    const heartbeat = setInterval(() => {
+      if (!alive) {
+        req.log.info({}, 'ws heartbeat timeout');
+        socket.terminate();
+        return;
+      }
+      alive = false;
+      socket.ping();
+    }, 15_000);
     socket.on('close', () => {
+      clearInterval(heartbeat);
+      ctx.terms.forEach((id) => void term.close(id));
       conns.delete(ctx);
       hub.remove(socket);
       ctx.watching.forEach((sid) => cli.unwatch(sid));
@@ -191,7 +207,7 @@ app.register(async (scope) => {
         reply({ type: 'error', message: `不正なメッセージ: ${e instanceof Error ? e.message : String(e)}` });
         return;
       }
-      handleClientMsg(msg, reply, claude, cli, ctx, listCommands, usage.refresh).catch((e: unknown) => {
+      handleClientMsg(msg, reply, claude, cli, ctx, listCommands, usage.refresh, term).catch((e: unknown) => {
         const message = e instanceof Error ? e.message : String(e);
         req.log.warn({ type: msg.type, err: message }, 'ws handler error');
         reply({ type: 'error', message, ...('liveId' in msg ? { liveId: msg.liveId } : {}) });
@@ -215,6 +231,7 @@ const shutdown = async (signal: string): Promise<void> => {
   clearInterval(purgeTimer);
   claude.closeAll();
   cli.close();
+  await term.closeAll();
   usage.close();
   clearInterval(usageTimer);
   await app.close();

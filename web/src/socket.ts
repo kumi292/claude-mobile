@@ -5,6 +5,14 @@ import type { Action } from './store.ts';
 
 export type Send = (msg: ClientMsg) => boolean;
 
+/** 端末の出力は量が多いので store を通さず、開いている端末に直接渡す */
+export type TermMsg = Extract<ServerMsg, { type: 'term.data' | 'term.exit' }>;
+const termListeners = new Map<string, (m: TermMsg) => void>();
+export const subscribeTerm = (termId: string, fn: (m: TermMsg) => void): (() => void) => {
+  termListeners.set(termId, fn);
+  return () => void termListeners.delete(termId);
+};
+
 /** 自動再接続つき WebSocket。iPhoneのスリープ復帰などで切れても張り直す */
 export const useSocket = (dispatch: (a: Action) => void, onOpen: (send: Send) => void, onUnauthorized: () => void): Send => {
   const sockRef = useRef<WebSocket | null>(null);
@@ -27,7 +35,12 @@ export const useSocket = (dispatch: (a: Action) => void, onOpen: (send: Send) =>
       };
       sock.onmessage = (ev) => {
         try {
-          dispatch({ type: 'server', msg: JSON.parse(String(ev.data)) as ServerMsg });
+          const msg = JSON.parse(String(ev.data)) as ServerMsg;
+          if (msg.type === 'term.data' || msg.type === 'term.exit') {
+            termListeners.get(msg.termId)?.(msg);
+            return;
+          }
+          dispatch({ type: 'server', msg });
         } catch (e) {
           dispatch({ type: 'localError', text: `受信データを解析できません: ${e instanceof Error ? e.message : String(e)}` });
         }

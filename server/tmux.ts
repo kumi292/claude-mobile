@@ -119,3 +119,6 @@ export const newClaudeSession = async (opts: {
   if (paneId === undefined || pid === undefined) throw new Error(`tmux new-session の出力を解析できません: ${out}`);
   return { paneId, panePid: Number(pid), sessionName: opts.name, width: 100, height: 40 };
 };
+
+/** ターミナル機能 (term.ts) から使う */
+export { tmux as runTmux };
