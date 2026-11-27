@@ -294,7 +294,7 @@ button.model-btn { flex: 0 0 auto; display: inline-flex; flex-direction: column;
 .term-line .term-ctrlc { font-family: ui-monospace, Menlo, monospace; font-size: 0.8rem; font-weight: 600; }
 .term-history { position: absolute; inset: 0; display: flex; flex-direction: column; background: #0d1117; color: #e6edf3; z-index: 2; }
 .term-history-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid #30363d; font-size: 0.78rem; color: #8b949e; }
-.term-history-head span { flex: 1; }
+.term-history-head { justify-content: flex-end; }
 .term-history-head button { padding: 4px 10px; font-size: 0.8rem; }
 .term-history-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .term-history-body pre { margin: 0; padding: 6px 8px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.4; white-space: pre-wrap; word-break: break-all; -webkit-user-select: text; user-select: text; }

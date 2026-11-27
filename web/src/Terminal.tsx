@@ -73,7 +73,6 @@ const HistoryView = ({ text, fontSize, onClose }: { text: string; fontSize: numb
   return (
     <div class="term-history">
       <div class="term-history-head">
-        <span>履歴（最大3000行）· 長押しでコピー · 最下部から上へスワイプで戻る</span>
         <button type="button" class="secondary" onClick={onClose}>最新に戻る</button>
       </div>
       <div
