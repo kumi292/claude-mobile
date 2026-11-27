@@ -80,7 +80,8 @@ export const parseClientMsg = (raw: string): ClientMsg => {
     case 'term.resize':
       return { type: 'term.resize', termId: reqId(o, 'termId'), cols: reqNum(o, 'cols'), rows: reqNum(o, 'rows') };
     case 'term.close':
-      return { type: 'term.close', termId: reqId(o, 'termId') };
+    case 'term.history':
+      return { type: o['type'], termId: reqId(o, 'termId') };
     case 'live.open':
       return { type: 'live.open', sessionId: optStr(o, 'sessionId'), cwd: optStr(o, 'cwd'), mode: parseMode(optStr(o, 'mode')), clientRef: reqStr(o, 'clientRef') };
     case 'live.takeover':
@@ -221,6 +222,8 @@ export const handleClientMsg = async (
     case 'term.close':
       ctx.terms.delete(msg.termId);
       return term.close(msg.termId);
+    case 'term.history':
+      return reply({ type: 'term.history', termId: msg.termId, text: await term.history(msg.termId) });
     case 'client.focus':
       ctx.focus = msg.sessionId;
       return;

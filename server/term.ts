@@ -12,6 +12,7 @@ const MIN_COLS = 20;
 const MIN_ROWS = 5;
 const MAX_COLS = 400;
 const MAX_ROWS = 200;
+const HISTORY_LINES = 3000;
 
 const isNoServer = (e: unknown): boolean => e instanceof Error && /no server running|error connecting/.test(e.message);
 
@@ -187,6 +188,15 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
     deps.log.info({ id, view: t.view }, 'term closed');
   };
 
+  /** 表示中のペインの履歴を色付きで取る (-J: tmux 上の折り返しをつなぐ) */
+  const history = async (id: string): Promise<string> => {
+    const t = get(id);
+    const pane = (await runTmux(['display-message', '-p', '-t', `=${t.view}:`, '#{pane_id}'])).trim();
+    if (!/^%\d+$/.test(pane)) throw new Error('表示中のペインが見つかりません');
+    const text = await runTmux(['capture-pane', '-p', '-e', '-J', '-t', pane, '-S', `-${HISTORY_LINES}`]);
+    return text.replace(/\n+$/, '');
+  };
+
   const closeAll = async (): Promise<void> => {
     await Promise.all([...terms.keys()].map(close));
   };
@@ -199,5 +209,5 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
     return name;
   };
 
-  return { open, input, resize, close, closeAll, newShell };
+  return { open, input, resize, close, closeAll, newShell, history };
 };

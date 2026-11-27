@@ -130,6 +130,7 @@ export type ClientMsg =
   | { type: 'term.input'; termId: string; data: string }
   | { type: 'term.resize'; termId: string; cols: number; rows: number }
   | { type: 'term.close'; termId: string }
+  | { type: 'term.history'; termId: string }
   | { type: 'cli.subagent'; sessionId: string; agentId: string }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string }
   | { type: 'cli.stopTask'; sessionId: string; taskId: string }
@@ -175,6 +176,8 @@ export type ServerMsg =
   | { type: 'tmux.created'; clientRef: string; session: string }
   | { type: 'term.data'; termId: string; data: string }
   | { type: 'term.exit'; termId: string; message: string }
+  // 表示中のペインの履歴 (色付き。tmux が保持している分)
+  | { type: 'term.history'; termId: string; text: string }
   | { type: 'cli.subagent'; sessionId: string; agentId: string; messages: UiMessage[] }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string; text: string; truncated: boolean }
   | { type: 'cli.commands'; sessionId: string; items: CommandInfo[]; models: ModelOption[] }

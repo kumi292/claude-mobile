@@ -114,6 +114,7 @@ const onServer = (s: Store, msg: ServerMsg): Store => {
       return msg.clientRef === s.pendingOpen ? { ...s, pendingOpen: null, route: { kind: 'term', session: msg.session, window: null } } : s;
     case 'term.data':
     case 'term.exit':
+    case 'term.history':
       return s; // socket.ts で端末に直接渡す
     case 'cli.suggestionText':
       return { ...s, expandedSuggestion: { sessionId: msg.sessionId, text: msg.text, at: Date.now() } };

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { Icon, type IconName } from './Icon.tsx';
 import { subscribeTerm, type Send } from './socket.ts';
 import { shortPath, tailPath } from './util.ts';
+import { parseAnsi } from './ansi.ts';
 
 const FONT_KEY = 'cm.termFont';
 const readFont = (): number => {
@@ -44,6 +45,29 @@ const withCtrl = (s: string): string => {
   return s;
 };
 
+/** tmux の履歴をスマホ側だけで表示する (PC 側の画面はスクロール状態にならない)。長押しで選択・コピーできる */
+const HistoryView = ({ text, onClose }: { text: string; onClose: () => void }) => {
+  const spans = useMemo(() => parseAnsi(text), [text]);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el !== null) el.scrollTop = el.scrollHeight; // 最新の位置から遡る
+  }, [text]);
+  return (
+    <div class="term-history">
+      <div class="term-history-head">
+        <span>履歴（最大3000行）· 長押しでコピー</span>
+        <button type="button" class="secondary" onClick={onClose}>最新に戻る</button>
+      </div>
+      <div class="term-history-body" ref={ref}>
+        <pre>
+          {spans.map((sp, i) => (sp.style === '' ? sp.text : <span key={i} style={sp.style}>{sp.text}</span>))}
+        </pre>
+      </div>
+    </div>
+  );
+};
+
 type Props = {
   session: string;
   window: number | null;
@@ -68,6 +92,16 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
   const [line, setLine] = useState('');
   const [attempt, setAttempt] = useState(0);
   const lineRef = useRef<HTMLInputElement>(null);
+  const [history, setHistory] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const touchY = useRef<number | null>(null);
+
+  const openHistory = (): void => {
+    const id = idRef.current;
+    if (id === null || historyLoading) return;
+    setHistoryLoading(true);
+    send({ type: 'term.history', termId: id });
+  };
 
   const write = (data: string): void => {
     const id = idRef.current;
@@ -122,7 +156,10 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
     term.reset();
     const unsub = subscribeTerm(id, (m) => {
       if (m.type === 'term.data') term.write(m.data);
-      else {
+      else if (m.type === 'term.history') {
+        setHistoryLoading(false);
+        setHistory(m.text);
+      } else {
         idRef.current = null;
         setExited(m.message);
       }
@@ -202,9 +239,25 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
             {!connected && <span class="ng"> · 再接続中</span>}
           </div>
         </div>
+        <button type="button" class="icon-btn" onClick={() => (history === null ? openHistory() : setHistory(null))} aria-label="履歴をスクロール表示" aria-pressed={history !== null} disabled={historyLoading}>
+          <Icon name="history" />
+        </button>
       </header>
-      <div class="term-host-wrap">
+      <div
+        class="term-host-wrap"
+        // 下にスワイプ (= 上へスクロールしようとする) で履歴表示を開く
+        onTouchStart={(e) => (touchY.current = e.touches[0]?.clientY ?? null)}
+        onTouchMove={(e) => {
+          const y0 = touchY.current;
+          const y = e.touches[0]?.clientY;
+          if (y0 !== null && y !== undefined && y - y0 > 40 && history === null) {
+            touchY.current = null;
+            openHistory();
+          }
+        }}
+      >
         <div class="term-host" ref={hostRef} />
+        {history !== null && <HistoryView text={history} onClose={() => setHistory(null)} />}
         {exited !== null && (
           <div class="term-exited">
             <p>{exited}</p>
