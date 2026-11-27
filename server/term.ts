@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { spawn as spawnPty, type IPty } from 'node-pty';
 import { runTmux } from './tmux.ts';
+import { completeLine, type Completion } from './complete.ts';
 import type { TmuxPaneInfo, TmuxSessionInfo, TmuxWindowInfo } from './protocol.ts';
 
 type Log = { info: (o: object, m: string) => void; warn: (o: object, m: string) => void; error: (o: object, m: string) => void };
@@ -278,6 +279,13 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
     return text.replace(/\n+$/, '');
   };
 
+  /** 表示中のペインの今のディレクトリで、行の補完候補を計算する */
+  const complete = async (id: string, line: string): Promise<Completion[]> => {
+    const t = get(id);
+    const cwd = (await runTmux(['display-message', '-p', '-t', `=${t.view}:`, '#{pane_current_path}'])).trim();
+    return completeLine(line, cwd !== '' ? cwd : (deps.env['HOME'] ?? '/'), deps.env);
+  };
+
   const closeAll = async (): Promise<void> => {
     await Promise.all([...terms.keys()].map(close));
   };
@@ -298,5 +306,5 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
     return out;
   };
 
-  return { open, input, resize, close, closeAll, history, pickShellPane };
+  return { open, input, resize, close, closeAll, history, pickShellPane, complete };
 };

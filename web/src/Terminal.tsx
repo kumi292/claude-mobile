@@ -191,6 +191,74 @@ export const PaneSheet = ({ panes, current, home, onPick, onClose }: { panes: Tm
   );
 };
 
+type Completion = { value: string; description: string | null };
+
+/** 行の最後の単語の開始位置 (\ でエスケープした空白は単語の一部) */
+const lastWordStart = (line: string): number => {
+  for (let i = line.length - 1; i >= 0; i--) {
+    if (line[i] === ' ' && line[i - 1] !== '\\') return i + 1;
+  }
+  return 0;
+};
+/** シェルで特別な意味を持つ文字をエスケープする (先頭の ~ はホームとして残す) */
+const shellEscape = (v: string): string => v.replace(/([ \t'"\\$&;|<>()*?[\]!{}`])/g, '\\$1');
+const commonPrefix = (xs: readonly string[]): string =>
+  xs.reduce((p, x) => {
+    let i = 0;
+    while (i < p.length && i < x.length && p[i] === x[i]) i++;
+    return p.slice(0, i);
+  }, xs[0] ?? '');
+
+/** Tab 補完の候補。2行に収まる分を出し、残りは「他 n件」で広げる */
+const CompletionChips = ({ items, onPick }: { items: readonly Completion[]; onPick: (c: Completion) => void }) => {
+  const [expanded, setExpanded] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    setWidth(el.clientWidth);
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // 2行に収まる個数 (「他 n件」ボタンの分を空けておく)
+  const fit = (() => {
+    const w = Math.max(0, width - 16);
+    let row = 0;
+    let x = 0;
+    let n = 0;
+    for (const it of items) {
+      const cw = Math.min(w, CHIP_PAD + textWidth(it.value));
+      const limit = row === 1 ? w - 80 : w;
+      if (x > 0 && x + CHIP_GAP + cw > limit) {
+        row++;
+        x = 0;
+      }
+      if (row >= 2) break;
+      x += (x > 0 ? CHIP_GAP : 0) + cw;
+      n++;
+    }
+    return Math.max(1, n);
+  })();
+  const shown = expanded ? items : items.slice(0, fit);
+  return (
+    <div class={`term-chips completion ${expanded ? 'expanded' : ''}`} ref={ref}>
+      {shown.map((c) => (
+        <button type="button" key={c.value} class="term-chip" onPointerDown={(e) => e.preventDefault()} onClick={() => onPick(c)} title={c.description ?? c.value}>
+          {c.value}
+          {expanded && c.description !== null && <span class="chip-desc">{c.description}</span>}
+        </button>
+      ))}
+      {!expanded && items.length > fit && (
+        <button type="button" class="term-chip more" onPointerDown={(e) => e.preventDefault()} onClick={() => setExpanded(true)}>
+          他 {items.length - fit}件
+        </button>
+      )}
+    </div>
+  );
+};
+
 type Props = {
   pane: string | null;
   panes: TmuxPaneInfo[] | null;
@@ -227,6 +295,10 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
   const [historyLoading, setHistoryLoading] = useState(false);
   const touchY = useRef<number | null>(null);
   const [lineFocused, setLineFocused] = useState(false);
+  const [completion, setCompletion] = useState<{ line: string; items: Completion[] } | null>(null);
+  const [completing, setCompleting] = useState(false);
+  const lineValueRef = useRef('');
+  lineValueRef.current = line;
   const [showPanes, setShowPanes] = useState(false);
   useEffect(() => {
     if (pane !== null) saveLastPane(session, pane);
@@ -248,7 +320,42 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
     const t = setTimeout(() => send({ type: 'shell.history', prefix: line }), 120);
     return () => clearTimeout(t);
   }, [line, lineFocused, connected]);
-  const chips = lineFocused && !direct && shellHistory !== null && shellHistory.prefix === line ? shellHistory.items : [];
+  const chips = lineFocused && !direct && completion === null && shellHistory !== null && shellHistory.prefix === line ? shellHistory.items : [];
+
+  /** 最後の単語を候補で置き換える (確定した候補なら空白を足す) */
+  const replaceWord = (base: string, value: string, done: boolean): string => {
+    const head = base.slice(0, lastWordStart(base));
+    const v = shellEscape(value);
+    return `${head}${v}${done && !value.endsWith('/') ? ' ' : ''}`;
+  };
+
+  const onCompleted = (forLine: string, items: Completion[]): void => {
+    setCompleting(false);
+    if (lineValueRef.current !== forLine) return; // 待つ間に入力が変わった
+    const only = items.length === 1 ? items[0] : undefined;
+    if (only !== undefined) {
+      setLine(replaceWord(forLine, only.value, true));
+      setCompletion(null);
+      return;
+    }
+    // 共通部分まで先に補う
+    const prefix = commonPrefix(items.map((c) => c.value));
+    const word = forLine.slice(lastWordStart(forLine)).replace(/\\(.)/g, '$1');
+    const next = items.length > 1 && prefix.length > word.length ? replaceWord(forLine, prefix, false) : forLine;
+    setLine(next);
+    setCompletion({ line: next, items });
+  };
+
+  const onCompletedRef = useRef(onCompleted);
+  onCompletedRef.current = onCompleted;
+
+  const requestCompletion = (): void => {
+    const id = idRef.current;
+    if (id === null || completing) return;
+    setCompleting(true);
+    send({ type: 'term.complete', termId: id, line });
+  };
+
 
   const openHistory = (): void => {
     const id = idRef.current;
@@ -313,6 +420,8 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
       else if (m.type === 'term.history') {
         setHistoryLoading(false);
         setHistory(m.text);
+      } else if (m.type === 'term.complete') {
+        onCompletedRef.current(m.line, m.items);
       } else {
         idRef.current = null;
         setExited(m.message);
@@ -360,12 +469,12 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
     }
   };
 
+  // キーの列はキーボードを開かない (開いていれば onPointerDown の preventDefault でそのまま保つ)
   const pressKey = (k: Key): void => {
     if (k.ctrl === true) {
       const next = !ctrlRef.current;
       ctrlRef.current = next;
       setCtrl(next);
-      if (directRef.current) termRef.current?.focus();
       return;
     }
     const seq = k.seq(termRef.current?.modes.applicationCursorKeysMode ?? false);
@@ -374,12 +483,12 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
       setCtrl(false);
       write(withCtrl(seq));
     } else write(seq);
-    if (directRef.current) termRef.current?.focus();
   };
 
   const submitLine = (): void => {
     write(`${line}\r`);
     setLine('');
+    setCompletion(null);
   };
 
   return (
@@ -473,6 +582,21 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
         ))}
       </div>
       )}
+      {!direct && completion !== null && (
+        completion.items.length === 0 ? (
+          <div class="term-chips"><span class="muted small">候補はありません</span></div>
+        ) : (
+          <CompletionChips
+            key={completion.line}
+            items={completion.items}
+            onPick={(c) => {
+              setLine(replaceWord(completion.line, c.value, true));
+              setCompletion(null);
+              requestAnimationFrame(() => lineRef.current?.focus());
+            }}
+          />
+        )
+      )}
       {chips.length > 0 && (
         <HistoryChips
           items={chips}
@@ -493,7 +617,10 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
           <input
             ref={lineRef}
             value={line}
-            onInput={(e) => setLine(e.currentTarget.value)}
+            onInput={(e) => {
+              setLine(e.currentTarget.value);
+              setCompletion(null);
+            }}
             onFocus={() => setLineFocused(true)}
             onBlur={() => setLineFocused(false)}
             placeholder="コマンドを入力"
@@ -504,6 +631,7 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
             enterkeyhint="send"
             aria-label="コマンド"
           />
+          <button type="button" class="icon-btn term-mode-btn term-ctrlc" onPointerDown={(e) => e.preventDefault()} onClick={requestCompletion} disabled={completing} aria-label="補完 (Tab)">Tab</button>
           {/* 行入力でも、実行中のコマンドを止める手段は必要 */}
           <button type="button" class="icon-btn term-mode-btn term-ctrlc" onPointerDown={(e) => e.preventDefault()} onClick={() => write('\x03')} aria-label="中断 (Ctrl+C)">^C</button>
           <button type="button" class="icon-btn term-mode-btn" onClick={toggleDirect} aria-label="直接入力モードに切り替え"><Icon name="keyboard" /></button>

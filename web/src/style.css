@@ -317,3 +317,7 @@ button.model-btn { flex: 0 0 auto; display: inline-flex; flex-direction: column;
 .mode-switch .pane-chip { font-family: ui-monospace, Menlo, monospace; font-weight: 500; font-size: 0.8rem; color: var(--muted); max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-switch { display: flex; align-items: center; justify-content: center; gap: 6px; height: 38px; margin: 0 12px 8px; width: calc(100% - 24px); background: var(--bg2); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; font-weight: 600; font-size: 0.88rem; }
 .pane-switch .pane-chip { font-family: ui-monospace, Menlo, monospace; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-chips.completion.expanded { max-height: 40vh; overflow-y: auto; }
+.term-chip .chip-desc { margin-left: 6px; color: var(--muted); font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; font-size: 11px; }
+.term-chip.more { background: none; color: var(--accent); border-style: dashed; }
+.term-chips.completion.expanded .term-chip { height: auto; min-height: 34px; white-space: normal; text-align: left; }

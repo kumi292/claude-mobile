@@ -6,7 +6,7 @@ import type { Action } from './store.ts';
 export type Send = (msg: ClientMsg) => boolean;
 
 /** 端末の出力は量が多いので store を通さず、開いている端末に直接渡す */
-export type TermMsg = Extract<ServerMsg, { type: 'term.data' | 'term.exit' | 'term.history' }>;
+export type TermMsg = Extract<ServerMsg, { type: 'term.data' | 'term.exit' | 'term.history' | 'term.complete' }>;
 const termListeners = new Map<string, (m: TermMsg) => void>();
 export const subscribeTerm = (termId: string, fn: (m: TermMsg) => void): (() => void) => {
   termListeners.set(termId, fn);
@@ -36,7 +36,7 @@ export const useSocket = (dispatch: (a: Action) => void, onOpen: (send: Send) =>
       sock.onmessage = (ev) => {
         try {
           const msg = JSON.parse(String(ev.data)) as ServerMsg;
-          if (msg.type === 'term.data' || msg.type === 'term.exit' || msg.type === 'term.history') {
+          if (msg.type === 'term.data' || msg.type === 'term.exit' || msg.type === 'term.history' || msg.type === 'term.complete') {
             termListeners.get(msg.termId)?.(msg);
             return;
           }

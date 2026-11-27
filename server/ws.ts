@@ -78,6 +78,11 @@ export const parseClientMsg = (raw: string): ClientMsg => {
     case 'term.close':
     case 'term.history':
       return { type: o['type'], termId: reqId(o, 'termId') };
+    case 'term.complete': {
+      const line = o['line'];
+      if (typeof line !== 'string' || line.length > 4000 || line.includes('\n')) throw new Error('line が不正です');
+      return { type: 'term.complete', termId: reqId(o, 'termId'), line };
+    }
     case 'live.open':
       return { type: 'live.open', sessionId: optStr(o, 'sessionId'), cwd: optStr(o, 'cwd'), mode: parseMode(optStr(o, 'mode')), clientRef: reqStr(o, 'clientRef') };
     case 'live.takeover':
@@ -230,6 +235,8 @@ export const handleClientMsg = async (
     case 'term.close':
       ctx.terms.delete(msg.termId);
       return term.close(msg.termId);
+    case 'term.complete':
+      return reply({ type: 'term.complete', termId: msg.termId, line: msg.line, items: await term.complete(msg.termId, msg.line) });
     case 'term.history':
       return reply({ type: 'term.history', termId: msg.termId, text: await term.history(msg.termId) });
     case 'client.focus':

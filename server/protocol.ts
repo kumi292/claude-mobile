@@ -143,6 +143,8 @@ export type ClientMsg =
   | { type: 'term.resize'; termId: string; cols: number; rows: number }
   | { type: 'term.close'; termId: string }
   | { type: 'term.history'; termId: string }
+  // 行入力の Tab 補完 (表示中のペインのディレクトリで計算)
+  | { type: 'term.complete'; termId: string; line: string }
   | { type: 'shell.history'; prefix: string }
   // Claude の tmux セッション内のシェル用ウィンドウを開く (なければ作る)
   | { type: 'cli.shell'; sessionId: string; clientRef: string; preferPane: string | null }
@@ -194,6 +196,7 @@ export type ServerMsg =
   | { type: 'term.history'; termId: string; text: string }
   // ~/.zsh_history から、prefix で始まるコマンド (新しい順)
   | { type: 'shell.history'; prefix: string; items: string[] }
+  | { type: 'term.complete'; termId: string; line: string; items: { value: string; description: string | null }[] }
   | { type: 'cli.shellReady'; clientRef: string; sessionId: string; session: string; pane: string }
   | { type: 'tmux.panes'; session: string; items: TmuxPaneInfo[] }
   | { type: 'cli.subagent'; sessionId: string; agentId: string; messages: UiMessage[] }
