@@ -8,7 +8,7 @@ import { expandHome } from './claude.ts';
 import type { HookInput, HookOutput } from './hooks.ts';
 import { normalizeMessage, normalizeSystemRecord } from './normalize.ts';
 import type { BgItem, CliState, CliStatus, CliTarget, FileDiff, FileDiffHunk, SelectableMode, SpinnerInfo, PermissionDecision, PermissionRequest, ServerMsg, UiMessage } from './protocol.ts';
-import { scanRunning, type RunningClaude } from './running.ts';
+import { pickPerSession, scanRunning, type RunningClaude } from './running.ts';
 import { capturePane, findPaneForPid, listPanes, newClaudeSession, sendKeys, sendRawKeys, sendText, type AllowedKey, type Pane } from './tmux.ts';
 
 const SCAN_INTERVAL_MS = 3000;
@@ -184,7 +184,8 @@ export const createCliManager = (deps: CliManagerDeps) => {
     const reqs = pendingOf(p.sessionId);
     const hs = hookStatus.get(p.sessionId);
     // Esc で中断したときなど Stop フックが来ない場合があるので、CLI 自身の記録の方が新しければそちらを使う
-    const fromJson = statusFromJson(p.status);
+    // 一時停止中の CLI は記録が busy のままでも処理していない
+    const fromJson = p.stopped ? 'idle' : statusFromJson(p.status);
     const useHook = hs !== undefined && (p.statusUpdatedAt === 0 || hs.at >= p.statusUpdatedAt || fromJson === 'unknown');
     const status: CliStatus = reqs.length > 0 ? 'waiting' : useHook ? hs.status : fromJson;
     return {
@@ -223,7 +224,7 @@ export const createCliManager = (deps: CliManagerDeps) => {
   const scan = async (): Promise<void> => {
     const [running, panes] = await Promise.all([scanRunning((m) => deps.log.warn({}, m)), listPanes()]);
     const withPane = await Promise.all(
-      running.filter((r) => !deps.isSdkSession(r.sessionId)).map(async (r): Promise<Proc> => ({ ...r, pane: await findPaneForPid(r.pid, panes) })),
+      pickPerSession(running.filter((r) => !deps.isSdkSession(r.sessionId))).map(async (r): Promise<Proc> => ({ ...r, pane: await findPaneForPid(r.pid, panes) })),
     );
     procs = new Map(withPane.map((p) => [p.sessionId, p]));
     // 終了したセッションのフック由来の状態は捨てる
