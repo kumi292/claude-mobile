@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Claude" />
+  <meta name="theme-color" content="#c15f3c" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <title>Claude Mobile</title>
+</head>
+<body>
+  <div id="app"></div>
+  <script>
+    // 起動時エラーを画面に出し、サーバーにも記録する (モジュールの読み込み失敗も拾うため通常スクリプトで先に登録)
+    (function () {
+      function report(msg) {
+        var el = document.getElementById('boot-error');
+        if (!el) {
+          el = document.createElement('pre');
+          el.id = 'boot-error';
+          el.style.cssText = 'white-space:pre-wrap;color:#c62828;font-size:12px;padding:16px;margin:0';
+          document.body.appendChild(el);
+        }
+        el.textContent += msg + '\n';
+        try {
+          fetch('/api/client-log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ msg: msg, ua: navigator.userAgent }) });
+        } catch (e) {}
+      }
+      window.addEventListener('error', function (e) {
+        report('Error: ' + e.message + ' @ ' + (e.filename || '') + ':' + (e.lineno || '') + ':' + (e.colno || '') + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason;
+        report('Unhandled: ' + (r && r.stack ? r.stack : String(r)));
+      });
+    })();
+  </script>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

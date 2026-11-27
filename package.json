@@ -1,0 +1,39 @@
+{
+  "name": "claude-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file=.env server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.332",
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/multipart": "^10.1.9",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.7",
+    "diff": "^9.0.0",
+    "dompurify": "^3.5.0",
+    "fastify": "^5.12.8",
+    "highlight.js": "^11.12.0",
+    "katex": "^0.18.10",
+    "marked": "^18.3.0",
+    "marked-highlight": "^2.2.4",
+    "marked-katex-extension": "^5.1.13",
+    "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "preact": "^11.2.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}
