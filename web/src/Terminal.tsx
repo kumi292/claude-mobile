@@ -154,14 +154,30 @@ const HistoryChips = ({ items, onPick }: { items: readonly string[]; onPick: (cm
 const paneLabel = (p: TmuxPaneInfo, multi: boolean): string => `${p.windowIndex}${multi ? `.${p.paneIndex}` : ''}`;
 
 /** ウィンドウ・ペインの選択。Claude のペインを選ぶと Claude 画面に戻る */
-export const PaneSheet = ({ panes, current, home, onPick, onClose }: { panes: TmuxPaneInfo[] | null; current: string | null; home: string; onPick: (p: TmuxPaneInfo) => void; onClose: () => void }) => {
-  const multi = new Set(panes?.filter((p) => p.paneIndex > 0).map((p) => p.windowIndex) ?? []);
+export const PaneSheet = ({
+  panes: all,
+  only,
+  current,
+  home,
+  onPick,
+  onClose,
+}: {
+  panes: TmuxPaneInfo[] | null;
+  // claude: Claude のペインだけ / shell: それ以外だけ
+  only: 'claude' | 'shell';
+  current: string | null;
+  home: string;
+  onPick: (p: TmuxPaneInfo) => void;
+  onClose: () => void;
+}) => {
+  const panes = all?.filter((p) => (p.command === 'claude') === (only === 'claude')) ?? null;
+  const multi = new Set(all?.filter((p) => p.paneIndex > 0).map((p) => p.windowIndex) ?? []); // 番号の表記は絞り込み前の全ペインで決める
   return (
     <Sheet onClose={onClose}>
       {(close) => (
         <>
           <div class="sheet-head">
-            <strong>ウィンドウ・ペイン</strong>
+            <strong>{only === 'claude' ? 'Claude を選ぶ' : 'シェルのペインを選ぶ'}</strong>
             <button type="button" class="icon-btn" onClick={close} aria-label="閉じる"><Icon name="close" /></button>
           </div>
           <div class="sheet-body">
@@ -324,7 +340,7 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
   const [completing, setCompleting] = useState(false);
   const lineValueRef = useRef('');
   lineValueRef.current = line;
-  const [showPanes, setShowPanes] = useState(false);
+  const [showPanes, setShowPanes] = useState<'claude' | 'shell' | null>(null);
   useEffect(() => {
     if (pane !== null) saveLastPane(session, pane);
   }, [session, pane]);
@@ -334,9 +350,9 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
     const p = panes?.find((x) => x.paneId === currentPane);
     return p === undefined ? null : `${p.windowIndex}.${p.paneIndex} ${p.command}`;
   })();
-  const openPanes = (): void => {
+  const openPanes = (only: 'claude' | 'shell'): void => {
     requestPanes();
-    setShowPanes(true);
+    setShowPanes(only);
   };
 
   // 入力中の文字で始まる過去のコマンドを取る (空なら最近のコマンド)
@@ -542,7 +558,7 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
           <button type="button" class="secondary" onClick={() => changeFont(1)} disabled={font >= 20} aria-label="大きく">A+</button>
         </div>
       )}
-      {showPanes && <PaneSheet panes={panes} current={currentPane} home={home} onPick={onPickPane} onClose={() => setShowPanes(false)} />}
+      {showPanes !== null && <PaneSheet panes={panes} only={showPanes} current={currentPane} home={home} onPick={onPickPane} onClose={() => setShowPanes(null)} />}
       {claudes.length > 0 ? (
         <ModeSwitch
           current="shell"
@@ -552,13 +568,13 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
             // Claude が1つならそのまま戻る。複数あれば選んでもらう
             const only = claudes.length === 1 ? claudes[0] : undefined;
             if (only !== undefined) onOpenClaude(only.sessionId);
-            else openPanes();
+            else openPanes('claude');
           }}
-          onShell={openPanes}
+          onShell={() => openPanes('shell')}
         />
       ) : (
         (panes?.length ?? 0) > 1 && (
-          <button type="button" class="pane-switch" onClick={openPanes} aria-label="ペインを切り替える">
+          <button type="button" class="pane-switch" onClick={() => openPanes('shell')} aria-label="ペインを切り替える">
             <Icon name="terminal" size={16} />
             <span class="pane-chip">{curLabel ?? 'ペイン'}</span>
             <Icon name="chevronDown" size={14} />

@@ -394,7 +394,7 @@ export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSe
           onShell={onOpenShell}
         />
       )}
-      {showPanes && <PaneSheet panes={panes} current={state?.paneId ?? null} home={home} onPick={onPickPane} onClose={() => setShowPanes(false)} />}
+      {showPanes && <PaneSheet panes={panes} only="claude" current={state?.paneId ?? null} home={home} onPick={onPickPane} onClose={() => setShowPanes(false)} />}
       </div>
       <div
         class="scroll chat"
