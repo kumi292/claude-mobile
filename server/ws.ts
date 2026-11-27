@@ -3,11 +3,8 @@ import type { WebSocket } from 'ws';
 import type { ClaudeManager } from './claude.ts';
 import type { CliManager } from './cli.ts';
 import { isAllowedKey } from './tmux.ts';
-import { listTmuxSessions, type TermManager } from './term.ts';
+import { listSessionPanes, listTmuxSessions, type TermManager } from './term.ts';
 import { searchHistory } from './history.ts';
-import { stat } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { expandHome } from './claude.ts';
 import { SELECTABLE_MODES, type CliTarget, type ClientMsg, type CommandInfo, type ModelOption, type SelectableMode, type ServerMsg } from './protocol.ts';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -64,20 +61,13 @@ export const parseClientMsg = (raw: string): ClientMsg => {
       if (typeof prefix !== 'string' || prefix.length > 1000) throw new Error('prefix が不正です');
       return { type: 'shell.history', prefix };
     }
-    case 'tmux.new':
-      return { type: 'tmux.new', cwd: reqStr(o, 'cwd'), clientRef: reqStr(o, 'clientRef') };
     case 'term.open': {
-      const win = o['window'];
-      if (win !== null && win !== undefined && !(typeof win === 'number' && Number.isInteger(win) && win >= 0)) throw new Error('window が不正です');
-      return {
-        type: 'term.open',
-        termId: reqId(o, 'termId'),
-        session: reqStr(o, 'session'),
-        window: typeof win === 'number' ? win : null,
-        cols: reqNum(o, 'cols'),
-        rows: reqNum(o, 'rows'),
-      };
+      const pane = optStr(o, 'pane');
+      if (pane !== null && !/^%\d+$/.test(pane)) throw new Error('pane が不正です');
+      return { type: 'term.open', termId: reqId(o, 'termId'), session: reqStr(o, 'session'), pane, cols: reqNum(o, 'cols'), rows: reqNum(o, 'rows') };
     }
+    case 'tmux.panes':
+      return { type: 'tmux.panes', session: reqStr(o, 'session') };
     case 'term.input': {
       const data = o['data'];
       if (typeof data !== 'string' || data.length > 64 * 1024) throw new Error('data が不正です');
@@ -139,6 +129,12 @@ export const parseClientMsg = (raw: string): ClientMsg => {
     }
     case 'cli.new':
       return { type: 'cli.new', cwd: reqStr(o, 'cwd'), clientRef: reqStr(o, 'clientRef') };
+    case 'cli.shell':
+    {
+      const prefer = optStr(o, 'preferPane');
+      if (prefer !== null && !/^%\d+$/.test(prefer)) throw new Error('preferPane が不正です');
+      return { type: 'cli.shell', sessionId: reqStr(o, 'sessionId'), clientRef: reqStr(o, 'clientRef'), preferPane: prefer };
+    }
     case 'cli.resume':
       return { type: 'cli.resume', sessionId: reqStr(o, 'sessionId'), clientRef: reqStr(o, 'clientRef') };
     case 'cli.permission':
@@ -193,23 +189,27 @@ export const handleClientMsg = async (
   term: TermManager,
 ): Promise<void> => {
   switch (msg.type) {
+    case 'cli.shell': {
+      const st = cli.get(msg.sessionId);
+      if (st === null) throw new Error('このセッションは起動していません');
+      if (st.tmuxSession === null) throw new Error('tmux 外で起動したセッションのため、シェルを開けません');
+      const pane = await term.pickShellPane(st.tmuxSession, st.cwd ?? homedir(), msg.preferPane);
+      return reply({ type: 'cli.shellReady', clientRef: msg.clientRef, sessionId: msg.sessionId, session: st.tmuxSession, pane });
+    }
+    case 'tmux.panes': {
+      return reply({ type: 'tmux.panes', session: msg.session, items: await listSessionPanes(msg.session) });
+    }
     case 'shell.history':
       return reply({ type: 'shell.history', prefix: msg.prefix, items: await searchHistory(msg.prefix) });
     case 'tmux.list':
       return reply({ type: 'tmux.sessions', items: await listTmuxSessions() });
-    case 'tmux.new': {
-      const dir = resolve(homedir(), expandHome(msg.cwd));
-      const st = await stat(dir).catch(() => null);
-      if (st === null || !st.isDirectory()) throw new Error(`ディレクトリがありません: ${msg.cwd}`);
-      return reply({ type: 'tmux.created', clientRef: msg.clientRef, session: await term.newShell(dir) });
-    }
     case 'term.open':
       ctx.terms.add(msg.termId);
       try {
         await term.open({
           id: msg.termId,
           session: msg.session,
-          window: msg.window,
+          pane: msg.pane,
           cols: msg.cols,
           rows: msg.rows,
           onData: (data) => reply({ type: 'term.data', termId: msg.termId, data }),

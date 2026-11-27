@@ -71,26 +71,6 @@ const SessionItem = ({ s, home, now, onOpen }: { s: SessionSummary; home: string
   );
 };
 
-const TAB_KEY = 'cm.listTab';
-type Tab = 'claude' | 'shell';
-const readTab = (): Tab => {
-  try {
-    return localStorage.getItem(TAB_KEY) === 'shell' ? 'shell' : 'claude';
-  } catch {
-    return 'claude';
-  }
-};
-const saveTab = (t: Tab): void => {
-  try {
-    localStorage.setItem(TAB_KEY, t);
-  } catch {
-    // 保存できなくても動作には影響しない
-  }
-};
-
-/** Claude だけが動いているセッション (claude() 関数が作ったもの) は Claude タブ側で扱う */
-const isClaudeOnly = (t: TmuxSessionInfo): boolean => t.windows.length > 0 && t.windows.every((w) => w.command === 'claude' && w.panes === 1);
-
 const TmuxItem = ({ t, home, now, onOpen }: { t: TmuxSessionInfo; home: string; now: number; onOpen: () => void }) => {
   const panes = t.windows.reduce((n, w) => n + w.panes, 0);
   const cmds = [...new Set(t.windows.map((w) => w.command))].join(' / ');
@@ -110,34 +90,9 @@ const TmuxItem = ({ t, home, now, onOpen }: { t: TmuxSessionInfo; home: string; 
   );
 };
 
-const ShellTab = ({ home, items, busy, onNew, onOpen }: { home: string; items: TmuxSessionInfo[] | null; busy: boolean; onNew: (cwd: string) => void; onOpen: (session: string) => void }) => {
-  const now = Date.now();
-  const list = (items ?? []).filter((t) => !isClaudeOnly(t));
-  return (
-    <>
-      <NewSession onStart={onNew} busy={busy} title="新しいシェル" />
-      <section class="card">
-        <h2>tmux セッション</h2>
-        {items === null ? (
-          <p class="muted">読み込み中…</p>
-        ) : list.length === 0 ? (
-          <p class="muted small">tmux セッションはありません</p>
-        ) : (
-          <ul class="sessions">
-            {list.map((t) => (
-              <TmuxItem key={t.name} t={t} home={home} now={now} onOpen={() => onOpen(t.name)} />
-            ))}
-          </ul>
-        )}
-      </section>
-    </>
-  );
-};
-
 type Props = {
   tmuxSessions: TmuxSessionInfo[] | null;
   onRefreshTmux: () => void;
-  onNewShell: (cwd: string) => void;
   onOpenTmux: (session: string) => void;
   home: string;
   sessions: SessionSummary[] | null;
@@ -148,24 +103,21 @@ type Props = {
   onResume: (sessionId: string) => void;
 };
 
-export const SessionList = ({ home, sessions, busy, onRefresh, onNew, onOpenRunning, onResume, tmuxSessions, onRefreshTmux, onNewShell, onOpenTmux }: Props) => {
-  const [tab, setTab] = useState<Tab>(readTab);
-  const switchTab = (t: Tab): void => {
-    setTab(t);
-    saveTab(t);
-  };
+export const SessionList = ({ home, sessions, busy, onRefresh, onNew, onOpenRunning, onResume, tmuxSessions, onRefreshTmux, onOpenTmux }: Props) => {
   useEffect(() => {
-    if (tab !== 'shell') return;
     onRefreshTmux();
     const timer = setInterval(onRefreshTmux, 10_000);
     return () => clearInterval(timer);
-  }, [tab]);
+  }, []);
   const now = Date.now();
   const [filter, setFilter] = useState('');
   const [confirm, setConfirm] = useState<string | null>(null);
   const [notify, setNotify] = useState(false);
   useEffect(onRefresh, []);
   const running = (sessions ?? []).filter((s) => s.cli !== null);
+  // Claude が動いていない tmux セッション (Claude のあるものは Claude 画面のシェル切り替えから開く)
+  const cliTmux = new Set(running.map((s) => s.cli?.tmuxSession).filter((x): x is string => x != null));
+  const others = (tmuxSessions ?? []).filter((t) => !cliTmux.has(t.name));
   const past = useMemo(() => {
     const f = filter.trim().toLowerCase();
     return (sessions ?? []).filter((s) => s.cli === null && (f === '' || s.title.toLowerCase().includes(f) || (s.cwd ?? '').toLowerCase().includes(f)));
@@ -175,18 +127,13 @@ export const SessionList = ({ home, sessions, busy, onRefresh, onNew, onOpenRunn
       <header class="bar">
         <h1>Claude Mobile</h1>
         <button type="button" class="icon-btn" onClick={() => setNotify(true)} aria-label="通知"><Icon name="bell" /></button>
-        <button type="button" class="icon-btn" onClick={tab === 'shell' ? onRefreshTmux : onRefresh} aria-label="更新"><Icon name="refresh" /></button>
+        <button type="button" class="icon-btn" onClick={() => {
+            onRefresh();
+            onRefreshTmux();
+          }} aria-label="更新"><Icon name="refresh" /></button>
       </header>
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'claude'} class={tab === 'claude' ? 'on' : ''} onClick={() => switchTab('claude')}>Claude</button>
-        <button type="button" role="tab" aria-selected={tab === 'shell'} class={tab === 'shell' ? 'on' : ''} onClick={() => switchTab('shell')}>シェル</button>
-      </div>
       {notify && <NotifySheet onClose={() => setNotify(false)} />}
       <div class="scroll">
-        {tab === 'shell' ? (
-          <ShellTab home={home} items={tmuxSessions} busy={busy} onNew={onNewShell} onOpen={onOpenTmux} />
-        ) : (
-        <>
         <NewSession onStart={onNew} busy={busy} />
         <section class="card">
           <h2>起動中</h2>
@@ -202,6 +149,16 @@ export const SessionList = ({ home, sessions, busy, onRefresh, onNew, onOpenRunn
             </ul>
           )}
         </section>
+        {others.length > 0 && (
+          <section class="card">
+            <h2>その他の tmux セッション</h2>
+            <ul class="sessions">
+              {others.map((t) => (
+                <TmuxItem key={t.name} t={t} home={home} now={now} onOpen={() => onOpenTmux(t.name)} />
+              ))}
+            </ul>
+          </section>
+        )}
         <section class="card">
           <h2>過去のセッション</h2>
           <input value={filter} onInput={(e) => setFilter(e.currentTarget.value)} placeholder="絞り込み" />
@@ -222,8 +179,6 @@ export const SessionList = ({ home, sessions, busy, onRefresh, onNew, onOpenRunn
             ))}
           </ul>
         </section>
-        </>
-        )}
       </div>
     </div>
   );

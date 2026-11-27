@@ -1,10 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks';
-import type { SelectableMode } from '../../server/protocol.ts';
+import type { SelectableMode, TmuxPaneInfo } from '../../server/protocol.ts';
 import { checkAuth, login, type AuthState } from './api.ts';
 import { Chat } from './Chat.tsx';
 import { CliChat, PaneOnly } from './CliChat.tsx';
 import { SessionList } from './SessionList.tsx';
 import { TerminalView } from './Terminal.tsx';
+import { readLastPane, saveLastPane } from './lastPane.ts';
 import { useSocket, type Send } from './socket.ts';
 import { initialStore, reducer, type Store } from './store.ts';
 
@@ -106,6 +107,22 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
     return () => clearInterval(t);
   }, [route.kind, store.conn]);
 
+  /** ペインの選択: Claude のペインならその Claude 画面へ、それ以外はターミナルで開く (選択・拡大) */
+  const pickPane =
+    (session: string) =>
+    (p: TmuxPaneInfo): void => {
+      if (p.command === 'claude') {
+        // ペインIDで、どの Claude かを特定する (1つの tmux セッションに複数ありうる)
+        const st = Object.values(storeRef.current.cli).find((v) => v.state?.paneId === p.paneId)?.state;
+        if (st != null) {
+          dispatch({ type: 'route', route: { kind: 'cli', sessionId: st.sessionId } });
+          return;
+        }
+      }
+      saveLastPane(session, p.paneId);
+      dispatch({ type: 'route', route: { kind: 'term', session, pane: p.paneId } });
+    };
+
   const back = (): void => {
     dispatch({ type: 'leave' });
     send({ type: 'sessions.list' });
@@ -155,6 +172,21 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
             requestTaskOutput={(taskId) => void send({ type: 'cli.taskOutput', sessionId: route.sessionId, taskId })}
             stopTask={(taskId) => void send({ type: 'cli.stopTask', sessionId: route.sessionId, taskId })}
             expandSuggestion={() => void send({ type: 'cli.expandSuggestion', sessionId: route.sessionId })}
+            onOpenShell={() => {
+              const tmuxSession = store.cli[route.sessionId]?.state?.tmuxSession ?? null;
+              request((clientRef) => ({ type: 'cli.shell', sessionId: route.sessionId, clientRef, preferPane: tmuxSession === null ? null : readLastPane(tmuxSession) }), 'シェルを開く');
+            }}
+            opening={store.pendingOpen !== null}
+            {...(() => {
+              const tmuxSession = store.cli[route.sessionId]?.state?.tmuxSession ?? null;
+              return {
+                siblingClaudes:
+                  tmuxSession === null ? 0 : Object.values(store.cli).filter((v) => v.state?.tmuxSession === tmuxSession && v.state.sessionId !== route.sessionId).length,
+                panes: tmuxSession !== null && store.tmuxPanes?.session === tmuxSession ? store.tmuxPanes.items : null,
+                requestPanes: () => void (tmuxSession !== null && send({ type: 'tmux.panes', session: tmuxSession })),
+                onPickPane: tmuxSession === null ? () => undefined : pickPane(tmuxSession),
+              };
+            })()}
             expandedSuggestion={store.expandedSuggestion?.sessionId === route.sessionId ? store.expandedSuggestion : null}
             respond={(requestId, decision, message, answers) =>
               void send({
@@ -181,10 +213,17 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
       case 'term':
         return (
           <TerminalView
-            key={`${route.session}:${route.window ?? ''}`}
+            key={`${route.session}:${route.pane ?? ''}`}
             shellHistory={store.shellHistory}
+            claudes={Object.values(store.cli)
+              .flatMap((v) => (v.state !== null && v.state.tmuxSession === route.session ? [v.state] : []))
+              .map((st) => ({ sessionId: st.sessionId, running: st.status === 'running' }))}
+            onOpenClaude={(sessionId) => dispatch({ type: 'route', route: { kind: 'cli', sessionId } })}
             session={route.session}
-            window={route.window}
+            pane={route.pane}
+            panes={store.tmuxPanes?.session === route.session ? store.tmuxPanes.items : null}
+            requestPanes={() => void send({ type: 'tmux.panes', session: route.session })}
+            onPickPane={pickPane(route.session)}
             cwd={store.tmuxSessions?.find((t) => t.name === route.session)?.cwd ?? null}
             home={store.home}
             connected={store.conn === 'open'}
@@ -241,8 +280,7 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
             onResume={(sessionId) => request((clientRef) => ({ type: 'cli.resume', sessionId, clientRef }), '再開')}
             tmuxSessions={store.tmuxSessions}
             onRefreshTmux={() => void send({ type: 'tmux.list' })}
-            onNewShell={(cwd) => request((clientRef) => ({ type: 'tmux.new', cwd, clientRef }), '起動')}
-            onOpenTmux={(session) => dispatch({ type: 'route', route: { kind: 'term', session, window: null } })}
+            onOpenTmux={(session) => dispatch({ type: 'route', route: { kind: 'term', session, pane: null } })}
           />
         );
     }

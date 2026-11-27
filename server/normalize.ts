@@ -83,9 +83,13 @@ const fromTaggedText = (text: string): UiBlock | null | undefined => {
   return undefined;
 };
 
+/** 以前の版 (ペーストで送っていた頃) の複数行入力は CLI が <pasted_content> で囲んで記録している。表示では外す */
+const unwrapPasted = (text: string): string =>
+  text.replace(/<pasted_content id="[^"]*">\n?([\s\S]*?)\n?<\/pasted_content id="[^"]*">/g, '$1').trim();
+
 const textBlock = (text: string): UiBlock | null => {
   const tagged = fromTaggedText(text);
-  return tagged === undefined ? { kind: 'text', text } : tagged;
+  return tagged === undefined ? { kind: 'text', text: text.includes('<pasted_content') ? unwrapPasted(text) : text } : tagged;
 };
 
 const toBlock = (b: unknown, sink: ImageSink | undefined): UiBlock | null => {

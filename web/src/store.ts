@@ -1,4 +1,4 @@
-import type { CliState, CliTarget, CommandInfo, ModelOption, PlanUsage, LiveState, ServerMsg, SessionSummary, TmuxSessionInfo, UiMessage } from '../../server/protocol.ts';
+import type { CliState, CliTarget, CommandInfo, ModelOption, PlanUsage, LiveState, ServerMsg, SessionSummary, TmuxPaneInfo, TmuxSessionInfo, UiMessage } from '../../server/protocol.ts';
 
 export type Conn = 'connecting' | 'open' | 'closed';
 
@@ -18,7 +18,8 @@ export type CliView = {
 export type Screen = { target: CliTarget; text: string; width: number; at: number };
 
 /** 表示中の画面 */
-export type Route = { kind: 'list' } | { kind: 'cli'; sessionId: string } | { kind: 'pane'; paneId: string } | { kind: 'sdk' } | { kind: 'term'; session: string; window: number | null };
+export type Route = { kind: 'list' } | { kind: 'cli'; sessionId: string } | { kind: 'pane'; paneId: string } | { kind: 'sdk' } | { kind: 'term'; session: string; pane: string | null };
+
 
 export type Store = {
   route: Route;
@@ -36,6 +37,7 @@ export type Store = {
   sessions: SessionSummary[] | null;
   tmuxSessions: TmuxSessionInfo[] | null;
   shellHistory: { prefix: string; items: string[] } | null;
+  tmuxPanes: { session: string; items: TmuxPaneInfo[] } | null;
   lives: Record<string, LiveView>;
   current: string | null; // 表示中の liveId
   pendingOpen: string | null; // 応答待ちの live.open の clientRef
@@ -66,6 +68,7 @@ export const initialStore: Store = {
   sessions: null,
   tmuxSessions: null,
   shellHistory: null,
+  tmuxPanes: null,
   lives: {},
   current: null,
   pendingOpen: null,
@@ -112,10 +115,12 @@ const onServer = (s: Store, msg: ServerMsg): Store => {
       return { ...s, commands: { ...s.commands, [msg.sessionId]: msg.items }, models: { ...s.models, [msg.sessionId]: msg.models } };
     case 'shell.history':
       return { ...s, shellHistory: { prefix: msg.prefix, items: msg.items } };
+    case 'cli.shellReady':
+      return msg.clientRef === s.pendingOpen ? { ...s, pendingOpen: null, route: { kind: 'term', session: msg.session, pane: msg.pane } } : s;
+    case 'tmux.panes':
+      return { ...s, tmuxPanes: { session: msg.session, items: msg.items } };
     case 'tmux.sessions':
       return { ...s, tmuxSessions: msg.items };
-    case 'tmux.created':
-      return msg.clientRef === s.pendingOpen ? { ...s, pendingOpen: null, route: { kind: 'term', session: msg.session, window: null } } : s;
     case 'term.data':
     case 'term.exit':
     case 'term.history':

@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { basename } from 'node:path';
 import { spawn as spawnPty, type IPty } from 'node-pty';
 import { runTmux } from './tmux.ts';
-import type { TmuxSessionInfo, TmuxWindowInfo } from './protocol.ts';
+import type { TmuxPaneInfo, TmuxSessionInfo, TmuxWindowInfo } from './protocol.ts';
 
 type Log = { info: (o: object, m: string) => void; warn: (o: object, m: string) => void; error: (o: object, m: string) => void };
 
@@ -13,6 +12,7 @@ const MIN_ROWS = 5;
 const MAX_COLS = 400;
 const MAX_ROWS = 200;
 const HISTORY_LINES = 3000;
+const SHELL_WINDOW = 'shell';
 
 const isNoServer = (e: unknown): boolean => e instanceof Error && /no server running|error connecting/.test(e.message);
 
@@ -69,17 +69,46 @@ const hasSession = async (name: string): Promise<boolean> => {
   }
 };
 
-const shellSessionName = (cwd: string, d: Date): string => {
-  const p2 = (n: number): string => String(n).padStart(2, '0');
-  const base = basename(cwd).replace(/[.:\s]/g, '_') || 'root';
-  return `sh-${base}-${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+/** セッション内の全ペイン (ウィンドウ順) */
+export const listSessionPanes = async (session: string): Promise<TmuxPaneInfo[]> => {
+  const out = await runTmux([
+    'list-panes', '-s', '-t', `=${session}`, '-F',
+    '#{pane_id}\t#{window_index}\t#{window_name}\t#{pane_index}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_active}\t#{window_active}\t#{window_activity}',
+  ]);
+  return out
+    .split('\n')
+    .filter((l) => l !== '')
+    .flatMap((l): TmuxPaneInfo[] => {
+      const [paneId, wi, wn, pi, cmd, cwd, pa, wa, act] = l.split('\t');
+      if (paneId === undefined || !/^%\d+$/.test(paneId)) return [];
+      return [
+        {
+          paneId,
+          windowIndex: Number(wi),
+          windowName: wn ?? '',
+          paneIndex: Number(pi),
+          command: cmd ?? '',
+          cwd: cwd ?? '',
+          active: pa === '1',
+          windowActive: wa === '1',
+          windowActivityAt: Number(act) * 1000,
+        },
+      ];
+    });
 };
+
+/** Claude CLI のペインか (tmux から見たコマンド名) */
+export const isClaudePane = (p: TmuxPaneInfo): boolean => p.command === 'claude';
+
+/** スマホで選んだペインのために変えた状態 (切断・切り替え時に戻す) */
+type Focus = { windowId: string; prevPane: string; zoomedByUs: boolean };
 
 type Term = {
   readonly id: string;
   readonly view: string; // 表示用セッション名
   readonly pty: IPty;
   readonly windows: Set<string>; // スマホ優先のサイズにしたウィンドウ (window_id)
+  focus: Focus | null;
 };
 
 export type TermManager = ReturnType<typeof createTermManager>;
@@ -121,6 +150,46 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
     t.windows.clear();
   };
 
+  /**
+   * 選んだペインを表示する: そのウィンドウを表示し、ペインを選択して拡大する。
+   * 選択・拡大はウィンドウ単位の状態なので PC 側にも反映される (切断時に restoreFocus で戻す)
+   */
+  const focusPane = async (t: Term, paneId: string): Promise<void> => {
+    await restoreFocus(t);
+    const [windowId, windowIndex, panes, zoomed] = (await runTmux(['display-message', '-p', '-t', paneId, '#{window_id}\t#{window_index}\t#{window_panes}\t#{window_zoomed_flag}']))
+      .trim()
+      .split('\t');
+    if (windowId === undefined || windowIndex === undefined) throw new Error(`ペインが見つかりません: ${paneId}`);
+    const prevPane = (await runTmux(['display-message', '-p', '-t', windowId, '#{pane_id}'])).trim();
+    await runTmux(['select-window', '-t', `=${t.view}:${windowIndex}`]);
+    let zoomedByUs = false;
+    if (Number(panes) > 1) {
+      if (zoomed === '1') {
+        await runTmux(['select-pane', '-Z', '-t', paneId]); // 拡大中なら拡大を保ったまま切り替える
+      } else {
+        await runTmux(['select-pane', '-t', paneId]);
+        await runTmux(['resize-pane', '-Z', '-t', paneId]);
+        zoomedByUs = true;
+      }
+    }
+    t.focus = { windowId, prevPane, zoomedByUs };
+  };
+
+  const restoreFocus = async (t: Term): Promise<void> => {
+    const f = t.focus;
+    if (f === null) return;
+    t.focus = null;
+    try {
+      if (f.zoomedByUs && (await runTmux(['display-message', '-p', '-t', f.windowId, '#{window_zoomed_flag}'])).trim() === '1') {
+        await runTmux(['resize-pane', '-Z', '-t', f.windowId]);
+      }
+      if (/^%\d+$/.test(f.prevPane)) await runTmux(['select-pane', '-t', f.prevPane]);
+    } catch (e) {
+      // ウィンドウ・ペインが閉じられていれば戻すものはない
+      deps.log.info({ err: e instanceof Error ? e.message : String(e) }, 'restore pane focus skipped');
+    }
+  };
+
   const clampSize = (cols: number, rows: number): { cols: number; rows: number } => ({
     cols: Math.min(MAX_COLS, Math.max(MIN_COLS, Math.floor(cols))),
     rows: Math.min(MAX_ROWS, Math.max(MIN_ROWS, Math.floor(rows))),
@@ -129,7 +198,7 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
   const open = async (opts: {
     id: string;
     session: string;
-    window: number | null;
+    pane: string | null;
     cols: number;
     rows: number;
     onData: (data: string) => void;
@@ -137,29 +206,40 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
   }): Promise<void> => {
     if (terms.has(opts.id)) throw new Error('この端末IDはすでに使われています');
     if (opts.session.startsWith(VIEW_PREFIX) || !(await hasSession(opts.session))) throw new Error(`tmux セッションがありません: ${opts.session}`);
+    if (opts.pane !== null && !(await listSessionPanes(opts.session)).some((p) => p.paneId === opts.pane)) {
+      throw new Error(`このセッションにペインがありません: ${opts.pane}`);
+    }
     const view = `${VIEW_PREFIX}${randomBytes(4).toString('hex')}`;
     const { cols, rows } = clampSize(opts.cols, opts.rows);
     // セッショングループに表示用セッションを足して接続する (PC 側とは別のウィンドウを表示できる)。
     // 切断したら表示用セッションは自動で消える
     // -u: クライアント側を UTF-8 として扱う (未指定だと日本語が _ で表示される)
     const args = ['-u', 'new-session', '-t', `=${opts.session}`, '-s', view, ';', 'set-option', 'destroy-unattached', 'on'];
-    if (opts.window !== null) args.push(';', 'select-window', '-t', `=${view}:${opts.window}`);
     const env: Record<string, string> = { ...deps.env, TERM: 'xterm-256color' };
     delete env['TMUX'];
     delete env['TMUX_PANE'];
     const pty = spawnPty('tmux', args, { name: 'xterm-256color', cols, rows, cwd: deps.env['HOME'] ?? '/', env });
-    const t: Term = { id: opts.id, view, pty, windows: new Set() };
+    const t: Term = { id: opts.id, view, pty, windows: new Set(), focus: null };
     terms.set(opts.id, t);
     pty.onData(opts.onData);
     pty.onExit(({ exitCode }) => {
       if (!terms.has(opts.id)) return; // close() による終了
       terms.delete(opts.id);
-      void restoreSize(t);
+      void restoreFocus(t).then(() => restoreSize(t));
       opts.onExit(exitCode === 0 ? 'セッションから切断されました' : `tmux が終了しました (code ${exitCode})`);
     });
     deps.log.info({ id: opts.id, session: opts.session, view, cols, rows }, 'term opened');
-    // 表示用セッションができるまで少し待ってからサイズ設定
-    setTimeout(() => void preferPhoneSize(t), 300);
+    // 表示用セッションができるまで少し待ってから、ペインの表示とサイズ設定
+    setTimeout(() => {
+      const pane = opts.pane;
+      // ペインの指定がなければ、そのセッションで選択中のペインを拡大表示する (ペインが1つなら拡大しない)
+      const target = pane !== null ? Promise.resolve(pane) : runTmux(['display-message', '-p', '-t', `=${view}:`, '#{pane_id}']).then((o) => o.trim());
+      target
+        .then((p) => (/^%\d+$/.test(p) ? focusPane(t, p) : undefined))
+        .catch((e: unknown) => deps.log.warn({ err: e instanceof Error ? e.message : String(e), pane }, 'focus pane failed'))
+        .then(() => preferPhoneSize(t))
+        .catch((e: unknown) => deps.log.warn({ err: e instanceof Error ? e.message : String(e) }, 'prefer phone size failed'));
+    }, 300);
   };
 
   const get = (id: string): Term => {
@@ -183,6 +263,7 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
     const t = terms.get(id);
     if (t === undefined) return;
     terms.delete(id);
+    await restoreFocus(t);
     await restoreSize(t);
     t.pty.kill(); // クライアントが切断され、表示用セッションは destroy-unattached で消える
     deps.log.info({ id, view: t.view }, 'term closed');
@@ -201,13 +282,21 @@ export const createTermManager = (deps: { env: Readonly<Record<string, string>>;
     await Promise.all([...terms.keys()].map(close));
   };
 
-  /** 新しいシェル用の tmux セッションを作る (ログインシェル) */
-  const newShell = async (cwd: string): Promise<string> => {
-    const name = shellSessionName(cwd, new Date());
-    const envArgs = ['PATH', 'LANG', 'LC_ALL'].flatMap((k) => (deps.env[k] !== undefined ? ['-e', `${k}=${deps.env[k]}`] : []));
-    await runTmux(['new-session', '-d', '-s', name, '-c', cwd, '-x', '100', '-y', '40', ...envArgs]);
-    return name;
+  /**
+   * Claude の tmux セッションで、Claude 以外のペインを選ぶ。前回スマホで開いたもの → 最近使われたウィンドウの
+   * アクティブなペインの順。なければ Claude と同じディレクトリでシェル用ウィンドウを作る (-d: PC の表示は切り替えない)
+   */
+  const pickShellPane = async (session: string, cwd: string, prefer: string | null): Promise<string> => {
+    if (!(await hasSession(session))) throw new Error(`tmux セッションがありません: ${session}`);
+    const cands = (await listSessionPanes(session)).filter((p) => !isClaudePane(p));
+    if (prefer !== null && cands.some((p) => p.paneId === prefer)) return prefer;
+    const best = [...cands].sort((a, b) => b.windowActivityAt - a.windowActivityAt || Number(b.active) - Number(a.active))[0];
+    if (best !== undefined) return best.paneId;
+    const out = (await runTmux(['new-window', '-d', '-P', '-F', '#{pane_id}', '-t', `=${session}:`, '-n', SHELL_WINDOW, '-c', cwd])).trim();
+    if (!/^%\d+$/.test(out)) throw new Error(`tmux new-window の出力を解析できません: ${out}`);
+    deps.log.info({ session, pane: out, cwd }, 'created shell window');
+    return out;
   };
 
-  return { open, input, resize, close, closeAll, newShell, history };
+  return { open, input, resize, close, closeAll, history, pickShellPane };
 };

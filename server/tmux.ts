@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
@@ -42,6 +42,8 @@ export const listPanes = async (): Promise<Pane[]> => {
     .flatMap((l): Pane[] => {
       const [paneId, pid, sessionName, w, h] = l.split('\t');
       if (paneId === undefined || pid === undefined || sessionName === undefined) return [];
+      // アプリの表示用セッション (term.ts の cm-view-*) は同じペインを共有するだけなので、元のセッション名を使う
+      if (sessionName.startsWith('cm-view-')) return [];
       return [{ paneId, panePid: Number(pid), sessionName, width: Number(w), height: Number(h) }];
     });
 };
@@ -70,20 +72,19 @@ export const findPaneForPid = async (pid: number, panes: readonly Pane[]): Promi
   return null;
 };
 
-/** 文字列をペーストとして送り、Enter で確定する (改行を含んでも途中送信されない) */
+/**
+ * 文字列をキー入力として送り、Enter で確定する。改行は Ctrl+J (CLI の入力欄で改行になり、送信はされない)。
+ * ペースト (paste-buffer) で送ると Claude Code は複数行を <pasted_content> で囲んで記録するため、打鍵として送る
+ */
 export const sendText = async (paneId: string, text: string, submit: boolean): Promise<void> => {
-  const buf = `cm-${process.pid}-${Date.now()}`;
-  await new Promise<void>((resolve, reject) => {
-    const p = spawn('tmux', ['load-buffer', '-b', buf, '-'], { stdio: ['pipe', 'ignore', 'pipe'] });
-    let stderr = '';
-    p.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
-    p.on('error', reject);
-    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`tmux load-buffer に失敗: ${stderr.trim()}`))));
-    p.stdin.end(text);
-  });
-  await tmux(['paste-buffer', '-p', '-d', '-b', buf, '-t', paneId]);
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  for (const [i, line] of lines.entries()) {
+    if (i > 0) await tmux(['send-keys', '-t', paneId, 'C-j']);
+    // -l: キー名として解釈しない。--: 行頭の - をオプションと見なさない
+    if (line !== '') await tmux(['send-keys', '-t', paneId, '-l', '--', line]);
+  }
   if (submit) {
-    await new Promise((r) => setTimeout(r, 150)); // ペースト処理を待ってから送信
+    await new Promise((r) => setTimeout(r, 150)); // 入力の反映を待ってから送信
     await tmux(['send-keys', '-t', paneId, 'Enter']);
   }
 };

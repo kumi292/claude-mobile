@@ -24,6 +24,18 @@ export type BgItem = {
 
 /** tmux のウィンドウ (アクティブなペインのコマンド・ディレクトリ) */
 export type TmuxWindowInfo = { index: number; name: string; active: boolean; panes: number; command: string; cwd: string };
+/** tmux のペイン */
+export type TmuxPaneInfo = {
+  paneId: string;
+  windowIndex: number;
+  windowName: string;
+  paneIndex: number;
+  command: string;
+  cwd: string;
+  active: boolean; // ウィンドウ内で選択中
+  windowActive: boolean;
+  windowActivityAt: number;
+};
 /** tmux セッション (アプリの表示用セッションを除く) */
 export type TmuxSessionInfo = {
   name: string;
@@ -124,14 +136,16 @@ export type ClientMsg =
   | { type: 'cli.commands'; sessionId: string }
   | { type: 'cli.expandSuggestion'; sessionId: string }
   | { type: 'tmux.list' }
-  | { type: 'tmux.new'; cwd: string; clientRef: string }
-  // termId: クライアントが決める端末ID。window: 開くウィンドウ番号 (null なら現在のもの)
-  | { type: 'term.open'; termId: string; session: string; window: number | null; cols: number; rows: number }
+  // termId: クライアントが決める端末ID。pane: 表示するペイン (選択・拡大する。null なら現在の表示のまま)
+  | { type: 'term.open'; termId: string; session: string; pane: string | null; cols: number; rows: number }
+  | { type: 'tmux.panes'; session: string }
   | { type: 'term.input'; termId: string; data: string }
   | { type: 'term.resize'; termId: string; cols: number; rows: number }
   | { type: 'term.close'; termId: string }
   | { type: 'term.history'; termId: string }
   | { type: 'shell.history'; prefix: string }
+  // Claude の tmux セッション内のシェル用ウィンドウを開く (なければ作る)
+  | { type: 'cli.shell'; sessionId: string; clientRef: string; preferPane: string | null }
   | { type: 'cli.subagent'; sessionId: string; agentId: string }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string }
   | { type: 'cli.stopTask'; sessionId: string; taskId: string }
@@ -174,13 +188,14 @@ export type ServerMsg =
   | { type: 'cli.ended'; sessionId: string }
   | { type: 'cli.suggestionText'; sessionId: string; text: string }
   | { type: 'tmux.sessions'; items: TmuxSessionInfo[] }
-  | { type: 'tmux.created'; clientRef: string; session: string }
   | { type: 'term.data'; termId: string; data: string }
   | { type: 'term.exit'; termId: string; message: string }
   // 表示中のペインの履歴 (色付き。tmux が保持している分)
   | { type: 'term.history'; termId: string; text: string }
   // ~/.zsh_history から、prefix で始まるコマンド (新しい順)
   | { type: 'shell.history'; prefix: string; items: string[] }
+  | { type: 'cli.shellReady'; clientRef: string; sessionId: string; session: string; pane: string }
+  | { type: 'tmux.panes'; session: string; items: TmuxPaneInfo[] }
   | { type: 'cli.subagent'; sessionId: string; agentId: string; messages: UiMessage[] }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string; text: string; truncated: boolean }
   | { type: 'cli.commands'; sessionId: string; items: CommandInfo[]; models: ModelOption[] }

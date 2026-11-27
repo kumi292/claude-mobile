@@ -6,6 +6,10 @@ import { Icon, type IconName } from './Icon.tsx';
 import { subscribeTerm, type Send } from './socket.ts';
 import { shortPath, tailPath } from './util.ts';
 import { parseAnsi } from './ansi.ts';
+import { ModeSwitch } from './ModeSwitch.tsx';
+import { Sheet } from './Sheet.tsx';
+import { saveLastPane } from './lastPane.ts';
+import type { TmuxPaneInfo } from '../../server/protocol.ts';
 
 const FONT_KEY = 'cm.termFont';
 const readFont = (): number => {
@@ -49,6 +53,12 @@ const withCtrl = (s: string): string => {
 const HistoryView = ({ text, onClose }: { text: string; onClose: () => void }) => {
   const spans = useMemo(() => parseAnsi(text), [text]);
   const ref = useRef<HTMLDivElement>(null);
+  // 最新 (一番下) までスクロールした状態から、さらに上へスワイプしたら通常表示に戻る
+  const pull = useRef<{ y: number; atEnd: boolean } | null>(null);
+  const atEnd = (): boolean => {
+    const el = ref.current;
+    return el !== null && el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+  };
   useLayoutEffect(() => {
     const el = ref.current;
     if (el !== null) el.scrollTop = el.scrollHeight; // 最新の位置から遡る
@@ -56,10 +66,24 @@ const HistoryView = ({ text, onClose }: { text: string; onClose: () => void }) =
   return (
     <div class="term-history">
       <div class="term-history-head">
-        <span>履歴（最大3000行）· 長押しでコピー</span>
+        <span>履歴（最大3000行）· 長押しでコピー · 最下部から上へスワイプで戻る</span>
         <button type="button" class="secondary" onClick={onClose}>最新に戻る</button>
       </div>
-      <div class="term-history-body" ref={ref}>
+      <div
+        class="term-history-body"
+        ref={ref}
+        onTouchStart={(e) => (pull.current = { y: e.touches[0]?.clientY ?? 0, atEnd: atEnd() })}
+        onTouchMove={(e) => {
+          const p = pull.current;
+          const y = e.touches[0]?.clientY;
+          if (p === null || y === undefined || !p.atEnd || !atEnd()) return;
+          if (p.y - y > 60) {
+            pull.current = null;
+            onClose();
+          }
+        }}
+        onTouchEnd={() => (pull.current = null)}
+      >
         <pre>
           {spans.map((sp, i) => (sp.style === '' ? sp.text : <span key={i} style={sp.style}>{sp.text}</span>))}
         </pre>
@@ -120,10 +144,64 @@ const HistoryChips = ({ items, onPick }: { items: readonly string[]; onPick: (cm
   );
 };
 
+const paneLabel = (p: TmuxPaneInfo, multi: boolean): string => `${p.windowIndex}${multi ? `.${p.paneIndex}` : ''}`;
+
+/** ウィンドウ・ペインの選択。Claude のペインを選ぶと Claude 画面に戻る */
+export const PaneSheet = ({ panes, current, home, onPick, onClose }: { panes: TmuxPaneInfo[] | null; current: string | null; home: string; onPick: (p: TmuxPaneInfo) => void; onClose: () => void }) => {
+  const multi = new Set(panes?.filter((p) => p.paneIndex > 0).map((p) => p.windowIndex) ?? []);
+  return (
+    <Sheet onClose={onClose}>
+      {(close) => (
+        <>
+          <div class="sheet-head">
+            <strong>ウィンドウ・ペイン</strong>
+            <button type="button" class="icon-btn" onClick={close} aria-label="閉じる"><Icon name="close" /></button>
+          </div>
+          <div class="sheet-body">
+            {panes === null ? (
+              <p class="muted">読み込み中…</p>
+            ) : (
+              <ul class="pane-list">
+                {panes.map((p) => (
+                  <li key={p.paneId}>
+                    <button
+                      type="button"
+                      class={`pane-item ${p.paneId === current ? 'on' : ''}`}
+                      onClick={() => {
+                        onPick(p);
+                        close();
+                      }}
+                    >
+                      <span class="pane-no">{paneLabel(p, multi.has(p.windowIndex))}</span>
+                      <span class="pane-main">
+                        <span class="pane-cmd">{p.command === 'claude' ? 'Claude' : p.command}</span>
+                        <span class="muted small">{p.windowName !== p.command ? `${p.windowName} · ` : ''}{shortPath(p.cwd, home)}</span>
+                      </span>
+                      {p.paneId === current && <Icon name="check" size={18} />}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p class="muted small">ペインを選ぶと、スマホで開いている間はそのペインを選択・拡大します（PC側の表示にも反映され、切断すると元に戻ります）。</p>
+          </div>
+        </>
+      )}
+    </Sheet>
+  );
+};
+
 type Props = {
+  pane: string | null;
+  panes: TmuxPaneInfo[] | null;
+  requestPanes: () => void;
+  onPickPane: (p: TmuxPaneInfo) => void;
+  // 同じ tmux セッションで動いている Claude (あれば切り替えを出す)
+  // 同じ tmux セッションで動いている Claude (複数ありうる)
+  claudes: { sessionId: string; running: boolean }[];
+  onOpenClaude: (sessionId: string) => void;
   shellHistory: { prefix: string; items: string[] } | null;
   session: string;
-  window: number | null;
   cwd: string | null;
   home: string;
   connected: boolean;
@@ -131,7 +209,7 @@ type Props = {
   onBack: () => void;
 };
 
-export const TerminalView = ({ session, window: win, cwd, home, connected, send, onBack, shellHistory }: Props) => {
+export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, cwd, home, connected, send, onBack, shellHistory, claudes, onOpenClaude }: Props) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -149,6 +227,20 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
   const [historyLoading, setHistoryLoading] = useState(false);
   const touchY = useRef<number | null>(null);
   const [lineFocused, setLineFocused] = useState(false);
+  const [showPanes, setShowPanes] = useState(false);
+  useEffect(() => {
+    if (pane !== null) saveLastPane(session, pane);
+  }, [session, pane]);
+  // 開いているペイン (指定がなければ、そのセッションで選択中のもの)
+  const currentPane = pane ?? panes?.find((p) => p.windowActive && p.active)?.paneId ?? null;
+  const curLabel = (() => {
+    const p = panes?.find((x) => x.paneId === currentPane);
+    return p === undefined ? null : `${p.windowIndex}.${p.paneIndex} ${p.command}`;
+  })();
+  const openPanes = (): void => {
+    requestPanes();
+    setShowPanes(true);
+  };
 
   // 入力中の文字で始まる過去のコマンドを取る (空なら最近のコマンド)
   useEffect(() => {
@@ -226,7 +318,8 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
         setExited(m.message);
       }
     });
-    send({ type: 'term.open', termId: id, session, window: win, cols: term.cols, rows: term.rows });
+    send({ type: 'term.open', termId: id, session, pane, cols: term.cols, rows: term.rows });
+    requestPanes();
     send({ type: 'tmux.list' }); // 作業ディレクトリ表示用 (新しく作ったセッションは一覧にまだない)
     setSize({ cols: term.cols, rows: term.rows });
     // 画面サイズの変化 (キーボードの表示など) に合わせる
@@ -249,7 +342,7 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
       if (idRef.current === id) send({ type: 'term.close', termId: id });
       idRef.current = null;
     };
-  }, [connected, session, win, attempt]);
+  }, [connected, session, pane, attempt]);
 
   const toggleDirect = (): void => {
     const next = !direct;
@@ -291,6 +384,7 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
 
   return (
     <div class="page term-page">
+      <div class="bar-wrap">
       <header class="bar">
         <button type="button" class="icon-btn" onClick={onBack} aria-label="戻る"><Icon name="back" /></button>
         <div class="bar-title">
@@ -305,6 +399,30 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
           <Icon name="history" />
         </button>
       </header>
+      {showPanes && <PaneSheet panes={panes} current={currentPane} home={home} onPick={onPickPane} onClose={() => setShowPanes(false)} />}
+      {claudes.length > 0 ? (
+        <ModeSwitch
+          current="shell"
+          claudeRunning={claudes.some((c) => c.running)}
+          paneLabel={curLabel}
+          onClaude={() => {
+            // Claude が1つならそのまま戻る。複数あれば選んでもらう
+            const only = claudes.length === 1 ? claudes[0] : undefined;
+            if (only !== undefined) onOpenClaude(only.sessionId);
+            else openPanes();
+          }}
+          onShell={openPanes}
+        />
+      ) : (
+        (panes?.length ?? 0) > 1 && (
+          <button type="button" class="pane-switch" onClick={openPanes} aria-label="ペインを切り替える">
+            <Icon name="terminal" size={16} />
+            <span class="pane-chip">{curLabel ?? 'ペイン'}</span>
+            <Icon name="chevronDown" size={14} />
+          </button>
+        )
+      )}
+      </div>
       <div
         class="term-host-wrap"
         // 下にスワイプ (= 上へスクロールしようとする) で履歴表示を開く

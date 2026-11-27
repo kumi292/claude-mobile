@@ -4,6 +4,9 @@ import { Message, type ToolResult } from './Chat.tsx';
 import { BackgroundSheet, runningCount } from './Background.tsx';
 import { CliComposer, MODE_TEXT } from './CliComposer.tsx';
 import { Icon } from './Icon.tsx';
+import { ModeSwitch } from './ModeSwitch.tsx';
+import { PaneSheet } from './Terminal.tsx';
+import type { TmuxPaneInfo } from '../../server/protocol.ts';
 import { scrollToBottom } from './motion.ts';
 import { Sheet } from './Sheet.tsx';
 import { Spinner } from './Spinner.tsx';
@@ -256,9 +259,17 @@ type Props = {
   stopTask: (taskId: string) => void;
   expandSuggestion: () => void;
   expandedSuggestion: { text: string; at: number } | null;
+  onOpenShell: () => void;
+  opening: boolean;
+  // 同じ tmux セッションの他の Claude の数と、ペインの選択
+  siblingClaudes: number;
+  panes: TmuxPaneInfo[] | null;
+  requestPanes: () => void;
+  onPickPane: (p: TmuxPaneInfo) => void;
 };
 
-export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSend, onKeys, requestScreen, onResume, respond, commands, models, requestCommands, onMode, usage, onRefreshUsage, subagents, taskOutputs, requestSubagent, requestTaskOutput, stopTask, expandSuggestion, expandedSuggestion }: Props) => {
+export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSend, onKeys, requestScreen, onResume, respond, commands, models, requestCommands, onMode, usage, onRefreshUsage, subagents, taskOutputs, requestSubagent, requestTaskOutput, stopTask, expandSuggestion, expandedSuggestion, onOpenShell, opening, siblingClaudes, panes, requestPanes, onPickPane }: Props) => {
+  const [showPanes, setShowPanes] = useState(false);
   const [showBg, setShowBg] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showMode, setShowMode] = useState(false);
@@ -332,6 +343,7 @@ export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSe
 
   return (
     <div class="page">
+      <div class="bar-wrap">
       <header class="bar">
         <button type="button" class="icon-btn" onClick={onBack} aria-label="戻る"><Icon name="back" /></button>
         <div class="bar-title">
@@ -369,6 +381,21 @@ export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSe
           </button>
         )}
       </header>
+      {operable && state?.tmuxSession != null && (
+        <ModeSwitch
+          current="claude"
+          claudeRunning={false}
+          busy={opening}
+          claudeMenu={siblingClaudes > 0}
+          onClaude={() => {
+            requestPanes();
+            setShowPanes(true);
+          }}
+          onShell={onOpenShell}
+        />
+      )}
+      {showPanes && <PaneSheet panes={panes} current={state?.paneId ?? null} home={home} onPick={onPickPane} onClose={() => setShowPanes(false)} />}
+      </div>
       <div
         class="scroll chat"
         ref={scrollRef}
