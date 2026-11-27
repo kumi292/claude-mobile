@@ -58,6 +58,18 @@ type Watch = {
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/**
+ * user として記録されるが、本人の発言ではないもの (表示しない):
+ * 圧縮時の要約 (圧縮したことは compact_boundary の通知で出す)、
+ * サブエージェントや他のセッションからの伝言 (origin.kind = peer)、バックグラウンド作業の完了通知 (task-notification)
+ */
+const HIDDEN_ORIGINS: ReadonlySet<unknown> = new Set(['peer', 'task-notification']);
+const isHiddenUserRecord = (rec: Record<string, unknown>): boolean => {
+  if (rec['isCompactSummary'] === true) return true;
+  const origin = rec['origin'];
+  return isRecord(origin) && HIDDEN_ORIGINS.has(origin['kind']);
+};
+
 const MAX_DIFF_LINES = 2000; // 巨大な差分で画面が重くならないように
 
 /** user レコードの toolUseResult.bashEditDiff (非公開フォーマットのため防御的に読む) */
@@ -338,7 +350,8 @@ export const createCliManager = (deps: CliManagerDeps) => {
         return { ui: normalizeMessage(m.uuid, m.type === 'assistant' ? 'assistant' : 'user', m.message, sink), uuid: m.uuid };
       });
     images.set(sessionId, store);
-    const { extras, lineOf, bashDiffs } = await loadSystemRecords(sessionId);
+    const { extras, lineOf, bashDiffs, hidden } = await loadSystemRecords(sessionId);
+    for (const b of base) if (hidden.has(b.uuid)) b.ui = null;
     // Bash 等の結果に CLI が付けたファイル差分を、対応する tool_result に載せる
     const withDiffs = (ui: UiMessage): UiMessage =>
       ui.blocks.some((b) => b.kind === 'tool_result' && bashDiffs.has(b.toolUseId))
@@ -373,13 +386,19 @@ export const createCliManager = (deps: CliManagerDeps) => {
    */
   const loadSystemRecords = async (
     sessionId: string,
-  ): Promise<{ extras: { line: number; ui: UiMessage }[]; lineOf: Map<string, number>; bashDiffs: Map<string, FileDiff[]> }> => {
+  ): Promise<{
+    extras: { line: number; ui: UiMessage }[];
+    lineOf: Map<string, number>;
+    bashDiffs: Map<string, FileDiff[]>;
+    hidden: Set<string>;
+  }> => {
     const path = await findTranscript(sessionId);
-    if (path === null) return { extras: [], lineOf: new Map(), bashDiffs: new Map() };
+    if (path === null) return { extras: [], lineOf: new Map(), bashDiffs: new Map(), hidden: new Set() };
     const lines = (await readFile(path, 'utf8')).split('\n');
     const lineOf = new Map<string, number>();
     const extras: { line: number; ui: UiMessage }[] = [];
     const bashDiffs = new Map<string, FileDiff[]>();
+    const hidden = new Set<string>();
     const bg = createBgCollector();
     lines.forEach((text, line) => {
       if (text === '') return;
@@ -394,6 +413,7 @@ export const createCliManager = (deps: CliManagerDeps) => {
       if (typeof rec['uuid'] === 'string' && !lineOf.has(rec['uuid'])) lineOf.set(rec['uuid'], line);
       if (rec['isSidechain'] !== true) bg.add(rec);
       if (rec['type'] === 'user') {
+        if (isHiddenUserRecord(rec) && typeof rec['uuid'] === 'string') hidden.add(rec['uuid']);
         const diffs = parseBashEditDiff(rec);
         if (diffs !== null) bashDiffs.set(diffs.toolUseId, diffs.files);
         return;
@@ -409,7 +429,7 @@ export const createCliManager = (deps: CliManagerDeps) => {
     } else {
       bgOf.set(sessionId, bgResult);
     }
-    return { extras, lineOf, bashDiffs };
+    return { extras, lineOf, bashDiffs, hidden };
   };
 
   const pollWatch = async (w: Watch, force: boolean): Promise<void> => {
