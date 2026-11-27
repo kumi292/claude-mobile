@@ -5,7 +5,8 @@ import type { CliManager } from './cli.ts';
 import { isAllowedKey } from './tmux.ts';
 import { listSessionPanes, listTmuxSessions, type TermManager } from './term.ts';
 import { searchHistory } from './history.ts';
-import { SELECTABLE_MODES, type CliTarget, type ClientMsg, type CommandInfo, type ModelOption, type SelectableMode, type ServerMsg } from './protocol.ts';
+import { removeTargets } from './remove.ts';
+import { SELECTABLE_MODES, type CliTarget, type ClientMsg, type DeleteTarget, type CommandInfo, type ModelOption, type SelectableMode, type ServerMsg } from './protocol.ts';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const reqStr = (o: Record<string, unknown>, k: string): string => {
@@ -56,6 +57,17 @@ export const parseClientMsg = (raw: string): ClientMsg => {
       return { type: 'client.focus', sessionId: optStr(o, 'sessionId') };
     case 'tmux.list':
       return { type: 'tmux.list' };
+    case 'delete.run': {
+      const raw = o['targets'];
+      if (!Array.isArray(raw) || raw.length === 0 || raw.length > 100) throw new Error('targets が不正です');
+      const targets = raw.map((t): DeleteTarget => {
+        if (!isRecord(t)) throw new Error('target が不正です');
+        if (t['kind'] === 'tmux') return { kind: 'tmux', session: reqStr(t, 'session') };
+        if (t['kind'] === 'cli' || t['kind'] === 'past') return { kind: t['kind'], sessionId: reqStr(t, 'sessionId') };
+        throw new Error('target の種類が不正です');
+      });
+      return { type: 'delete.run', targets, clientRef: reqStr(o, 'clientRef') };
+    }
     case 'shell.history': {
       const prefix = o['prefix'];
       if (typeof prefix !== 'string' || prefix.length > 1000) throw new Error('prefix が不正です');
@@ -206,6 +218,18 @@ export const handleClientMsg = async (
     }
     case 'shell.history':
       return reply({ type: 'shell.history', prefix: msg.prefix, items: await searchHistory(msg.prefix) });
+    case 'delete.run': {
+      const results = await removeTargets(msg.targets, {
+        running: (sid) => {
+          const st = cli.get(sid);
+          return st === null ? null : { pid: st.pid, paneId: st.paneId };
+        },
+      });
+      await cli.refresh();
+      reply({ type: 'delete.done', clientRef: msg.clientRef, results });
+      reply({ type: 'sessions', items: await claude.list(cli.states()) });
+      return reply({ type: 'tmux.sessions', items: await listTmuxSessions() });
+    }
     case 'tmux.list':
       return reply({ type: 'tmux.sessions', items: await listTmuxSessions() });
     case 'term.open':

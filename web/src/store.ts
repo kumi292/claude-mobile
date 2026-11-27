@@ -38,6 +38,7 @@ export type Store = {
   tmuxSessions: TmuxSessionInfo[] | null;
   shellHistory: { prefix: string; items: string[] } | null;
   tmuxPanes: { session: string; items: TmuxPaneInfo[] } | null;
+  deleting: string | null; // 応答待ちの delete.run の clientRef
   lives: Record<string, LiveView>;
   current: string | null; // 表示中の liveId
   pendingOpen: string | null; // 応答待ちの live.open の clientRef
@@ -51,7 +52,8 @@ export type Action =
   | { type: 'leave' }
   | { type: 'route'; route: Route }
   | { type: 'dismissError'; id: number }
-  | { type: 'localError'; text: string };
+  | { type: 'localError'; text: string }
+  | { type: 'deleting'; clientRef: string | null };
 
 export const initialStore: Store = {
   route: { kind: 'list' },
@@ -69,6 +71,7 @@ export const initialStore: Store = {
   tmuxSessions: null,
   shellHistory: null,
   tmuxPanes: null,
+  deleting: null,
   lives: {},
   current: null,
   pendingOpen: null,
@@ -119,6 +122,15 @@ const onServer = (s: Store, msg: ServerMsg): Store => {
       return msg.clientRef === s.pendingOpen ? { ...s, pendingOpen: null, route: { kind: 'term', session: msg.session, pane: msg.pane } } : s;
     case 'tmux.panes':
       return { ...s, tmuxPanes: { session: msg.session, items: msg.items } };
+    case 'delete.done': {
+      const failed = msg.results.filter((r) => !r.ok);
+      const label = (t: (typeof msg.results)[number]['target']): string => (t.kind === 'tmux' ? t.session : t.sessionId.slice(0, 8));
+      return {
+        ...s,
+        deleting: s.deleting === msg.clientRef ? null : s.deleting,
+        errors: [...s.errors, ...failed.map((r) => ({ id: nextId(), text: `削除できませんでした (${label(r.target)}): ${r.error ?? ''}` }))],
+      };
+    }
     case 'tmux.sessions':
       return { ...s, tmuxSessions: msg.items };
     case 'term.data':
@@ -150,7 +162,7 @@ const onServer = (s: Store, msg: ServerMsg): Store => {
     case 'pong':
       return s;
     case 'error':
-      return { ...s, pendingOpen: null, errors: [...s.errors, { id: nextId(), text: msg.message }] };
+      return { ...s, pendingOpen: null, deleting: null, errors: [...s.errors, { id: nextId(), text: msg.message }] };
     case 'sessions':
       return { ...s, sessions: msg.items };
     case 'live.opened':
@@ -197,6 +209,8 @@ export const reducer = (s: Store, a: Action): Store => {
       return { ...s, route: a.route, screen: null };
     case 'dismissError':
       return { ...s, errors: s.errors.filter((e) => e.id !== a.id) };
+    case 'deleting':
+      return { ...s, deleting: a.clientRef };
     case 'localError':
       return { ...s, errors: [...s.errors, { id: nextId(), text: a.text }] };
   }

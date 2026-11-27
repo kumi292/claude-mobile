@@ -321,3 +321,18 @@ button.model-btn { flex: 0 0 auto; display: inline-flex; flex-direction: column;
 .term-chip .chip-desc { margin-left: 6px; color: var(--muted); font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; font-size: 11px; }
 .term-chip.more { background: none; color: var(--accent); border-style: dashed; }
 .term-chips.completion.expanded .term-chip { height: auto; min-height: 34px; white-space: normal; text-align: left; }
+.sessions li.selectable { display: flex; align-items: center; gap: 10px; }
+.sessions li.selectable .session { flex: 1; min-width: 0; }
+.sel-check { flex-shrink: 0; width: 22px; height: 22px; border-radius: 999px; border: 2px solid var(--border); display: inline-flex; align-items: center; justify-content: center; color: #fff; pointer-events: none; }
+.sel-check.on { background: var(--ng); border-color: var(--ng); }
+.sel-toggle { text-decoration: none !important; color: var(--accent) !important; font-weight: 600; font-size: 0.95rem !important; }
+.sel-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--bg); }
+.sel-bar span { flex: 1; }
+.del-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.del-list li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.del-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-btn { font-weight: 700; font-size: 0.95rem; width: 40px; }
+.font-row { display: flex; align-items: center; gap: 10px; padding: 0 12px 8px; }
+.font-row span:first-child { flex: 1; }
+.font-row button { padding: 6px 14px; }
+.font-val { min-width: 3em; text-align: center; font-variant-numeric: tabular-nums; }

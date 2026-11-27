@@ -279,6 +279,15 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
             onOpenRunning={(sessionId) => dispatch({ type: 'route', route: { kind: 'cli', sessionId } })}
             onResume={(sessionId) => request((clientRef) => ({ type: 'cli.resume', sessionId, clientRef }), '再開')}
             tmuxSessions={store.tmuxSessions}
+            deleting={store.deleting !== null}
+            onDelete={(targets) => {
+              const clientRef = crypto.randomUUID();
+              dispatch({ type: 'deleting', clientRef });
+              if (!send({ type: 'delete.run', targets, clientRef })) {
+                dispatch({ type: 'deleting', clientRef: null });
+                dispatch({ type: 'localError', text: '未接続のため削除できません' });
+              }
+            }}
             onRefreshTmux={() => void send({ type: 'tmux.list' })}
             onOpenTmux={(session) => dispatch({ type: 'route', route: { kind: 'term', session, pane: null } })}
           />

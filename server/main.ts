@@ -16,6 +16,7 @@ import fastifyMultipart from '@fastify/multipart';
 import { completeDirs } from './dirs.ts';
 import { createPusher, parseSubscription } from './push.ts';
 import { createTermManager } from './term.ts';
+import { purgeTrash } from './remove.ts';
 import type { ConnCtx } from './ws.ts';
 import { startHookServer } from './hooks.ts';
 import { captureLoginEnv } from './login-env.ts';
@@ -61,6 +62,14 @@ const purge = (): void => {
   );
 };
 purge();
+const purgeTrashSafe = (): void => {
+  purgeTrash(Date.now()).then(
+    (removed) => removed.length > 0 && app.log.info({ removed }, 'purged trash'),
+    (e: unknown) => app.log.error({ err: e instanceof Error ? e.message : String(e) }, 'purge trash failed'),
+  );
+};
+purgeTrashSafe();
+const trashTimer = setInterval(purgeTrashSafe, 24 * 60 * 60 * 1000);
 const purgeTimer = setInterval(purge, 24 * 60 * 60 * 1000);
 const reaper = setInterval(() => claude.reapIdle(Date.now()), 5 * 60 * 1000);
 
@@ -229,6 +238,7 @@ const shutdown = async (signal: string): Promise<void> => {
   app.log.info({ signal }, 'shutting down');
   clearInterval(reaper);
   clearInterval(purgeTimer);
+  clearInterval(trashTimer);
   claude.closeAll();
   cli.close();
   await term.closeAll();

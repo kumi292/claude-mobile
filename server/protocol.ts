@@ -24,6 +24,10 @@ export type BgItem = {
 
 /** tmux のウィンドウ (アクティブなペインのコマンド・ディレクトリ) */
 export type TmuxWindowInfo = { index: number; name: string; active: boolean; panes: number; command: string; cwd: string };
+/** 削除の対象: tmux セッション / 起動中の Claude (ペインを閉じる) / 過去のセッション (記録をゴミ箱へ) */
+export type DeleteTarget = { kind: 'tmux'; session: string } | { kind: 'cli'; sessionId: string } | { kind: 'past'; sessionId: string };
+export type DeleteResult = { target: DeleteTarget; ok: boolean; error: string | null };
+
 /** tmux のペイン */
 export type TmuxPaneInfo = {
   paneId: string;
@@ -146,6 +150,7 @@ export type ClientMsg =
   // 行入力の Tab 補完 (表示中のペインのディレクトリで計算)
   | { type: 'term.complete'; termId: string; line: string }
   | { type: 'shell.history'; prefix: string }
+  | { type: 'delete.run'; targets: DeleteTarget[]; clientRef: string }
   // Claude の tmux セッション内のシェル用ウィンドウを開く (なければ作る)
   | { type: 'cli.shell'; sessionId: string; clientRef: string; preferPane: string | null }
   | { type: 'cli.subagent'; sessionId: string; agentId: string }
@@ -196,6 +201,7 @@ export type ServerMsg =
   | { type: 'term.history'; termId: string; text: string }
   // ~/.zsh_history から、prefix で始まるコマンド (新しい順)
   | { type: 'shell.history'; prefix: string; items: string[] }
+  | { type: 'delete.done'; clientRef: string; results: DeleteResult[] }
   | { type: 'term.complete'; termId: string; line: string; items: { value: string; description: string | null }[] }
   | { type: 'cli.shellReady'; clientRef: string; sessionId: string; session: string; pane: string }
   | { type: 'tmux.panes'; session: string; items: TmuxPaneInfo[] }

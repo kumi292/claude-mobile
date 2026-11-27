@@ -12,6 +12,13 @@ import { saveLastPane } from './lastPane.ts';
 import type { TmuxPaneInfo } from '../../server/protocol.ts';
 
 const FONT_KEY = 'cm.termFont';
+const saveFont = (n: number): void => {
+  try {
+    localStorage.setItem(FONT_KEY, String(n));
+  } catch {
+    // 保存できなくても、この画面では変わる
+  }
+};
 const readFont = (): number => {
   try {
     const n = Number(localStorage.getItem(FONT_KEY));
@@ -50,7 +57,7 @@ const withCtrl = (s: string): string => {
 };
 
 /** tmux の履歴をスマホ側だけで表示する (PC 側の画面はスクロール状態にならない)。長押しで選択・コピーできる */
-const HistoryView = ({ text, onClose }: { text: string; onClose: () => void }) => {
+const HistoryView = ({ text, fontSize, onClose }: { text: string; fontSize: number; onClose: () => void }) => {
   const spans = useMemo(() => parseAnsi(text), [text]);
   const ref = useRef<HTMLDivElement>(null);
   // 最新 (一番下) までスクロールした状態から、さらに上へスワイプしたら通常表示に戻る
@@ -84,7 +91,7 @@ const HistoryView = ({ text, onClose }: { text: string; onClose: () => void }) =
         }}
         onTouchEnd={() => (pull.current = null)}
       >
-        <pre>
+        <pre style={{ fontSize: `${fontSize}px` }}>
           {spans.map((sp, i) => (sp.style === '' ? sp.text : <span key={i} style={sp.style}>{sp.text}</span>))}
         </pre>
       </div>
@@ -295,6 +302,24 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
   const [historyLoading, setHistoryLoading] = useState(false);
   const touchY = useRef<number | null>(null);
   const [lineFocused, setLineFocused] = useState(false);
+  const [font, setFont] = useState(readFont);
+  const [showFont, setShowFont] = useState(false);
+  /** 文字サイズを変える (9〜20px)。画面に入る文字数が変わるので tmux にも伝える */
+  const changeFont = (d: number): void => {
+    const next = Math.min(20, Math.max(9, font + d));
+    if (next === font) return;
+    setFont(next);
+    saveFont(next);
+    const term = termRef.current;
+    if (term === null) return;
+    term.options.fontSize = next;
+    fitRef.current?.fit();
+    const id = idRef.current;
+    if (id !== null) {
+      send({ type: 'term.resize', termId: id, cols: term.cols, rows: term.rows });
+      setSize({ cols: term.cols, rows: term.rows });
+    }
+  };
   const [completion, setCompletion] = useState<{ line: string; items: Completion[] } | null>(null);
   const [completing, setCompleting] = useState(false);
   const lineValueRef = useRef('');
@@ -504,10 +529,19 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
             {!connected && <span class="ng"> · 再接続中</span>}
           </div>
         </div>
+        <button type="button" class="icon-btn font-btn" onClick={() => setShowFont(!showFont)} aria-label="文字サイズ" aria-expanded={showFont}>Aa</button>
         <button type="button" class="icon-btn" onClick={() => (history === null ? openHistory() : setHistory(null))} aria-label="履歴をスクロール表示" aria-pressed={history !== null} disabled={historyLoading}>
           <Icon name="history" />
         </button>
       </header>
+      {showFont && (
+        <div class="font-row">
+          <span class="muted small">文字サイズ</span>
+          <button type="button" class="secondary" onClick={() => changeFont(-1)} disabled={font <= 9} aria-label="小さく">A−</button>
+          <span class="font-val">{font}px</span>
+          <button type="button" class="secondary" onClick={() => changeFont(1)} disabled={font >= 20} aria-label="大きく">A+</button>
+        </div>
+      )}
       {showPanes && <PaneSheet panes={panes} current={currentPane} home={home} onPick={onPickPane} onClose={() => setShowPanes(false)} />}
       {claudes.length > 0 ? (
         <ModeSwitch
@@ -546,7 +580,7 @@ export const TerminalView = ({ session, pane, panes, requestPanes, onPickPane, c
         }}
       >
         <div class="term-host" ref={hostRef} />
-        {history !== null && <HistoryView text={history} onClose={() => setHistory(null)} />}
+        {history !== null && <HistoryView text={history} fontSize={font} onClose={() => setHistory(null)} />}
         {exited !== null && (
           <div class="term-exited">
             <p>{exited}</p>
