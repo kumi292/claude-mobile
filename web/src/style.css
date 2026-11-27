@@ -152,6 +152,7 @@ button.danger-btn { color: var(--ng); }
 /* 回答待ち */
 .thinking-indicator { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 0.9rem; padding: 4px 2px; }
 .thinking-indicator .star { display: inline-flex; animation: spin 2.4s linear infinite; }
+.thinking-indicator.idle .star { animation: none; opacity: 0.6; }
 .thinking-indicator .word { font-style: italic; }
 
 /* 下から出るシート */
