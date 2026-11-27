@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { expandHome } from './claude.ts';
+import { expandHome } from './sessions.ts';
 
 const LIMIT = 50;
 

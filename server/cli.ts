@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { getSessionInfo, getSessionMessages, getSubagentMessages, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { createBgCollector, findTaskProcess, isTaskOutputPath, readTaskOutput, type BgResult } from './background.ts';
-import { expandHome } from './claude.ts';
+import { expandHome } from './sessions.ts';
 import type { HookInput, HookOutput } from './hooks.ts';
 import { normalizeMessage, normalizeSystemRecord } from './normalize.ts';
 import type { BgItem, CliState, CliStatus, CliTarget, FileDiff, FileDiffHunk, SelectableMode, SpinnerInfo, PermissionDecision, PermissionRequest, ServerMsg, UiMessage } from './protocol.ts';
@@ -25,7 +25,6 @@ export type CliManagerDeps = {
   readonly broadcast: (msg: ServerMsg) => void;
   readonly log: Log;
   /** SDK (Phase 2 方式) で管理中のセッション。フックの許可要求は SDK 側で処理するので素通しする */
-  readonly isSdkSession: (sessionId: string) => boolean;
   /** 通知すべき出来事 (許可・質問の要求、応答完了、エラー停止) */
   readonly notify: (ev: CliNotifyEvent) => void;
 };
@@ -278,7 +277,7 @@ export const createCliManager = (deps: CliManagerDeps) => {
   const scan = async (): Promise<void> => {
     const [running, panes] = await Promise.all([scanRunning((m) => deps.log.warn({}, m)), listPanes()]);
     const withPane = await Promise.all(
-      pickPerSession(running.filter((r) => !deps.isSdkSession(r.sessionId))).map(async (r): Promise<Proc> => ({ ...r, pane: await findPaneForPid(r.pid, panes) })),
+      pickPerSession(running).map(async (r): Promise<Proc> => ({ ...r, pane: await findPaneForPid(r.pid, panes) })),
     );
     procs = new Map(withPane.map((p) => [p.sessionId, p]));
     // 終了したセッションのフック由来の状態は捨てる
@@ -633,7 +632,6 @@ export const createCliManager = (deps: CliManagerDeps) => {
   const handleHook = async (input: HookInput, signal: AbortSignal): Promise<HookOutput> => {
     const sid = input.session_id;
     transcriptPaths.set(sid, input.transcript_path);
-    if (deps.isSdkSession(sid)) return {};
     if (typeof input['permission_mode'] === 'string') modeOf.set(sid, input['permission_mode']);
     const effort = input['effort'];
     if (isRecord(effort) && typeof effort['level'] === 'string') effortOf.set(sid, effort['level']);

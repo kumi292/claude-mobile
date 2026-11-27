@@ -1,22 +1,12 @@
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks';
-import type { SelectableMode, TmuxPaneInfo } from '../../server/protocol.ts';
+import type { TmuxPaneInfo } from '../../server/protocol.ts';
 import { checkAuth, login, type AuthState } from './api.ts';
-import { Chat } from './Chat.tsx';
 import { CliChat, PaneOnly } from './CliChat.tsx';
 import { SessionList } from './SessionList.tsx';
 import { TerminalView } from './Terminal.tsx';
 import { readLastPane, saveLastPane } from './lastPane.ts';
 import { useSocket, type Send } from './socket.ts';
 import { initialStore, reducer, type Store } from './store.ts';
-
-const MODE_KEY = 'cm.mode';
-const savePreferredMode = (m: SelectableMode): void => {
-  try {
-    localStorage.setItem(MODE_KEY, m);
-  } catch {
-    // ストレージ不可 (プライベートモード等) は既定値で動く
-  }
-};
 
 const Login = ({ onDone }: { onDone: () => void }) => {
   const [token, setToken] = useState('');
@@ -234,40 +224,6 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
             }}
           />
         );
-      case 'sdk': {
-        // Phase 2 の SDK 方式 (現在は一覧から開けない。残置)
-        const liveId = store.current;
-        const view = liveId === null ? undefined : store.lives[liveId];
-        if (liveId === null || view === undefined) return null;
-        return (
-          <Chat
-            view={view}
-            home={store.home}
-            connected={store.conn === 'open'}
-            onBack={back}
-            onSend={(text) => send({ type: 'live.input', liveId, text })}
-            onInterrupt={() => void send({ type: 'live.interrupt', liveId })}
-            onMode={(mode) => {
-              savePreferredMode(mode);
-              send({ type: 'live.mode', liveId, mode });
-            }}
-            onClose={() => {
-              send({ type: 'live.close', liveId });
-              back();
-            }}
-            respond={(requestId, decision, message, answers) =>
-              void send({
-                type: 'permission.respond',
-                liveId,
-                requestId,
-                decision,
-                ...(message !== undefined && message !== '' ? { message } : {}),
-                ...(answers !== undefined ? { answers } : {}),
-              })
-            }
-          />
-        );
-      }
       case 'list':
         return (
           <SessionList

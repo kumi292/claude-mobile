@@ -1,13 +1,6 @@
-import type { CliState, CliTarget, CommandInfo, ModelOption, PlanUsage, LiveState, ServerMsg, SessionSummary, TmuxPaneInfo, TmuxSessionInfo, UiMessage } from '../../server/protocol.ts';
+import type { CliState, CliTarget, CommandInfo, ModelOption, PlanUsage, ServerMsg, SessionSummary, TmuxPaneInfo, TmuxSessionInfo, UiMessage } from '../../server/protocol.ts';
 
 export type Conn = 'connecting' | 'open' | 'closed';
-
-export type LiveView = {
-  state: LiveState;
-  messages: UiMessage[];
-  delta: string;
-  notices: { id: number; text: string; ok: boolean | null }[];
-};
 
 export type CliView = {
   state: CliState | null; // null = 終了済み
@@ -18,7 +11,7 @@ export type CliView = {
 export type Screen = { target: CliTarget; text: string; width: number; at: number };
 
 /** 表示中の画面 */
-export type Route = { kind: 'list' } | { kind: 'cli'; sessionId: string } | { kind: 'pane'; paneId: string } | { kind: 'sdk' } | { kind: 'term'; session: string; pane: string | null };
+export type Route = { kind: 'list' } | { kind: 'cli'; sessionId: string } | { kind: 'pane'; paneId: string } | { kind: 'term'; session: string; pane: string | null };
 
 
 export type Store = {
@@ -39,9 +32,7 @@ export type Store = {
   shellHistory: { prefix: string; items: string[] } | null;
   tmuxPanes: { session: string; items: TmuxPaneInfo[] } | null;
   deleting: string | null; // 応答待ちの delete.run の clientRef
-  lives: Record<string, LiveView>;
-  current: string | null; // 表示中の liveId
-  pendingOpen: string | null; // 応答待ちの live.open の clientRef
+  pendingOpen: string | null; // 応答待ちの cli.new / cli.resume / cli.shell 等の clientRef
   errors: { id: number; text: string }[];
 };
 
@@ -72,21 +63,12 @@ export const initialStore: Store = {
   shellHistory: null,
   tmuxPanes: null,
   deleting: null,
-  lives: {},
-  current: null,
   pendingOpen: null,
   errors: [],
 };
 
 let seq = 0;
 const nextId = (): number => ++seq;
-
-const emptyView = (state: LiveState): LiveView => ({ state, messages: [], delta: '', notices: [] });
-
-const updateLive = (s: Store, liveId: string, f: (v: LiveView) => LiveView): Store => {
-  const v = s.lives[liveId];
-  return v === undefined ? s : { ...s, lives: { ...s.lives, [liveId]: f(v) } };
-};
 
 const mergeMessages = (prev: UiMessage[], next: UiMessage[]): UiMessage[] => {
   const known = new Set(prev.map((m) => m.uuid));
@@ -165,33 +147,6 @@ const onServer = (s: Store, msg: ServerMsg): Store => {
       return { ...s, pendingOpen: null, deleting: null, errors: [...s.errors, { id: nextId(), text: msg.message }] };
     case 'sessions':
       return { ...s, sessions: msg.items };
-    case 'live.opened':
-      return msg.clientRef === s.pendingOpen ? { ...s, current: msg.liveId, pendingOpen: null, route: { kind: 'sdk' } } : s;
-    case 'live.state': {
-      const { live } = msg;
-      if (live.state === 'closed') {
-        const { [live.liveId]: _gone, ...rest } = s.lives;
-        return { ...s, lives: rest, current: s.current === live.liveId ? null : s.current };
-      }
-      const v = s.lives[live.liveId];
-      return { ...s, lives: { ...s.lives, [live.liveId]: v === undefined ? emptyView(live) : { ...v, state: live } } };
-    }
-    case 'live.messages':
-      return updateLive(s, msg.liveId, (v) => ({
-        ...v,
-        messages: msg.reset ? msg.messages : mergeMessages(v.messages, msg.messages),
-        delta: msg.messages.some((m) => m.role === 'assistant') ? '' : v.delta,
-      }));
-    case 'live.delta':
-      return updateLive(s, msg.liveId, (v) => ({ ...v, delta: v.delta + msg.text }));
-    case 'live.result':
-      return updateLive(s, msg.liveId, (v) => ({
-        ...v,
-        delta: '',
-        notices: [...v.notices, { id: nextId(), text: msg.ok ? `完了 (${msg.detail})` : `終了: ${msg.detail}`, ok: msg.ok }],
-      }));
-    case 'live.notice':
-      return updateLive(s, msg.liveId, (v) => ({ ...v, notices: [...v.notices, { id: nextId(), text: msg.text, ok: null }] }));
   }
 };
 
@@ -204,7 +159,7 @@ export const reducer = (s: Store, a: Action): Store => {
     case 'opening':
       return { ...s, pendingOpen: a.clientRef };
     case 'leave':
-      return { ...s, current: null, route: { kind: 'list' }, screen: null };
+      return { ...s, route: { kind: 'list' }, screen: null };
     case 'route':
       return { ...s, route: a.route, screen: null };
     case 'dismissError':

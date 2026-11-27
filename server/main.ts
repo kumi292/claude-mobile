@@ -7,7 +7,6 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import { loadConfig } from './config.ts';
 import { clearSession, isAuthenticated, issueSession, sameOrigin, tokenMatches } from './auth.ts';
-import { createClaudeManager } from './claude.ts';
 import { createCliManager } from './cli.ts';
 import { createCommandLister } from './commands.ts';
 import { purgeOldUploads, readImageFile, saveUpload } from './uploads.ts';
@@ -34,13 +33,11 @@ const pusher = await createPusher({
   log: app.log,
   isFocused: (sid) => [...conns].some((c) => c.focus === sid),
 });
-const claude = createClaudeManager({ claudePath: config.claudePath, env: loginEnv, broadcast: hub.broadcast, log: app.log });
 const cli = createCliManager({
   claudePath: config.claudePath,
   env: loginEnv,
   broadcast: hub.broadcast,
   log: app.log,
-  isSdkSession: (sid) => claude.sdkSessionIds().has(sid),
   notify: pusher.notify,
 });
 const term = createTermManager({ env: loginEnv, log: app.log });
@@ -71,7 +68,6 @@ const purgeTrashSafe = (): void => {
 purgeTrashSafe();
 const trashTimer = setInterval(purgeTrashSafe, 24 * 60 * 60 * 1000);
 const purgeTimer = setInterval(purge, 24 * 60 * 60 * 1000);
-const reaper = setInterval(() => claude.reapIdle(Date.now()), 5 * 60 * 1000);
 
 await app.register(fastifyCookie, {
   secret: createHash('sha256').update(`cookie:${config.authToken}`).digest('hex'),
@@ -182,7 +178,6 @@ app.register(async (scope) => {
     }
     hub.add(socket);
     hub.send(socket, helloMsg());
-    claude.states().forEach((live) => hub.send(socket, { type: 'live.state', live }));
     cli.states().forEach((c) => hub.send(socket, { type: 'cli.state', cli: c }));
     const u = usage.current();
     if (u !== null) hub.send(socket, { type: 'usage', usage: u });
@@ -216,10 +211,10 @@ app.register(async (scope) => {
         reply({ type: 'error', message: `不正なメッセージ: ${e instanceof Error ? e.message : String(e)}` });
         return;
       }
-      handleClientMsg(msg, reply, claude, cli, ctx, listCommands, usage.refresh, term).catch((e: unknown) => {
+      handleClientMsg(msg, reply, cli, ctx, listCommands, usage.refresh, term).catch((e: unknown) => {
         const message = e instanceof Error ? e.message : String(e);
         req.log.warn({ type: msg.type, err: message }, 'ws handler error');
-        reply({ type: 'error', message, ...('liveId' in msg ? { liveId: msg.liveId } : {}) });
+        reply({ type: 'error', message });
       });
     });
   });
@@ -236,10 +231,8 @@ app.setNotFoundHandler((req, reply) => {
 
 const shutdown = async (signal: string): Promise<void> => {
   app.log.info({ signal }, 'shutting down');
-  clearInterval(reaper);
   clearInterval(purgeTimer);
   clearInterval(trashTimer);
-  claude.closeAll();
   cli.close();
   await term.closeAll();
   usage.close();

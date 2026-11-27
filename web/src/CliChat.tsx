@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CommandInfo, ModelOption, PlanUsage, SelectableMode, UiBlock, UiMessage, UsageWindow } from '../../server/protocol.ts';
-import { Message, type ToolResult } from './Chat.tsx';
+import { Message, type ToolResult } from './Message.tsx';
 import { BackgroundSheet, runningCount } from './Background.tsx';
 import { CliComposer, MODE_TEXT } from './CliComposer.tsx';
 import { Icon } from './Icon.tsx';

@@ -107,7 +107,6 @@ export type SessionSummary = {
   cwd: string | null;
   lastModified: number;
   cli: CliState | null; // CLI で起動中
-  liveId: string | null; // このサーバーのSDKで稼働中
 };
 
 export type PermissionRequest = {
@@ -115,16 +114,6 @@ export type PermissionRequest = {
   toolName: string;
   input: Record<string, unknown>;
   canAlwaysAllow: boolean;
-};
-
-export type LiveState = {
-  liveId: string;
-  sessionId: string | null;
-  cwd: string;
-  state: 'starting' | 'idle' | 'running' | 'closed';
-  mode: string | null;
-  model: string | null;
-  pending: PermissionRequest[];
 };
 
 export type CliTarget = { sessionId: string } | { paneId: string };
@@ -172,21 +161,7 @@ export type ClientMsg =
       message?: string;
       answers?: Record<string, string>;
     }
-  | { type: 'sessions.list' }
-  | { type: 'live.open'; sessionId: string | null; cwd: string | null; mode: SelectableMode | null; clientRef: string }
-  | { type: 'live.takeover'; sessionId: string; force: boolean; mode: SelectableMode | null; clientRef: string }
-  | { type: 'live.input'; liveId: string; text: string }
-  | { type: 'live.interrupt'; liveId: string }
-  | { type: 'live.close'; liveId: string }
-  | { type: 'live.mode'; liveId: string; mode: SelectableMode }
-  | {
-      type: 'permission.respond';
-      liveId: string;
-      requestId: string;
-      decision: 'allow' | 'allowAlways' | 'deny';
-      message?: string;
-      answers?: Record<string, string>;
-    };
+  | { type: 'sessions.list' };
 
 export type ServerMsg =
   | { type: 'hello'; serverTime: number; home: string }
@@ -212,11 +187,5 @@ export type ServerMsg =
   | { type: 'cli.screen'; target: CliTarget; text: string; width: number }
   | { type: 'cli.created'; clientRef: string; sessionId: string | null; paneId: string }
   | { type: 'pong'; serverTime: number }
-  | { type: 'error'; message: string; liveId?: string }
-  | { type: 'sessions'; items: SessionSummary[] }
-  | { type: 'live.opened'; liveId: string; clientRef: string }
-  | { type: 'live.state'; live: LiveState }
-  | { type: 'live.messages'; liveId: string; messages: UiMessage[]; reset: boolean }
-  | { type: 'live.delta'; liveId: string; text: string }
-  | { type: 'live.result'; liveId: string; ok: boolean; detail: string }
-  | { type: 'live.notice'; liveId: string; text: string };
+  | { type: 'error'; message: string }
+  | { type: 'sessions'; items: SessionSummary[] };

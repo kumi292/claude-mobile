@@ -1,7 +1,7 @@
 import { CopyButton, CopyPre } from './CopyButton.tsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { BgItem, UiBlock, UiMessage } from '../../server/protocol.ts';
-import { Message, type ToolResult } from './Chat.tsx';
+import { Message, type ToolResult } from './Message.tsx';
 import { Icon } from './Icon.tsx';
 import { useClosable } from './motion.ts';
 import { Sheet } from './Sheet.tsx';

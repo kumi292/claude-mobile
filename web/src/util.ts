@@ -9,13 +9,6 @@ export const relTime = (ms: number, now: number): string => {
   return `${Math.floor(s / 86400)}日前`;
 };
 
-export const MODE_LABELS: Record<string, string> = {
-  default: '確認あり',
-  acceptEdits: '編集は自動',
-  plan: 'プラン',
-  auto: 'auto',
-};
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export const parseJsonObject = (s: string): Record<string, unknown> => {

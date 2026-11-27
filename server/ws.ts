@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import type { WebSocket } from 'ws';
-import type { ClaudeManager } from './claude.ts';
+import { listSessionSummaries } from './sessions.ts';
 import type { CliManager } from './cli.ts';
 import { isAllowedKey } from './tmux.ts';
 import { listSessionPanes, listTmuxSessions, type TermManager } from './term.ts';
@@ -95,26 +95,6 @@ export const parseClientMsg = (raw: string): ClientMsg => {
       if (typeof line !== 'string' || line.length > 4000 || line.includes('\n')) throw new Error('line が不正です');
       return { type: 'term.complete', termId: reqId(o, 'termId'), line };
     }
-    case 'live.open':
-      return { type: 'live.open', sessionId: optStr(o, 'sessionId'), cwd: optStr(o, 'cwd'), mode: parseMode(optStr(o, 'mode')), clientRef: reqStr(o, 'clientRef') };
-    case 'live.takeover':
-      return {
-        type: 'live.takeover',
-        sessionId: reqStr(o, 'sessionId'),
-        force: o['force'] === true,
-        mode: parseMode(optStr(o, 'mode')),
-        clientRef: reqStr(o, 'clientRef'),
-      };
-    case 'live.input':
-      return { type: 'live.input', liveId: reqStr(o, 'liveId'), text: reqStr(o, 'text') };
-    case 'live.interrupt':
-    case 'live.close':
-      return { type: o['type'], liveId: reqStr(o, 'liveId') };
-    case 'live.mode': {
-      const mode = parseMode(reqStr(o, 'mode'));
-      if (mode === null) throw new Error('mode が不正です');
-      return { type: 'live.mode', liveId: reqStr(o, 'liveId'), mode };
-    }
     case 'cli.watch':
     case 'cli.unwatch':
     case 'cli.commands':
@@ -154,8 +134,7 @@ export const parseClientMsg = (raw: string): ClientMsg => {
     }
     case 'cli.resume':
       return { type: 'cli.resume', sessionId: reqStr(o, 'sessionId'), clientRef: reqStr(o, 'clientRef') };
-    case 'cli.permission':
-    case 'permission.respond': {
+    case 'cli.permission': {
       const decision = reqStr(o, 'decision');
       if (decision !== 'allow' && decision !== 'allowAlways' && decision !== 'deny') throw new Error('decision が不正です');
       const answers = o['answers'];
@@ -168,9 +147,7 @@ export const parseClientMsg = (raw: string): ClientMsg => {
         ...(optStr(o, 'message') !== null ? { message: optStr(o, 'message') ?? '' } : {}),
         ...(answers !== undefined ? { answers: answers as Record<string, string> } : {}),
       } as const;
-      return o['type'] === 'cli.permission'
-        ? { type: 'cli.permission', sessionId: reqStr(o, 'sessionId'), ...common }
-        : { type: 'permission.respond', liveId: reqStr(o, 'liveId'), ...common };
+      return { type: 'cli.permission', sessionId: reqStr(o, 'sessionId'), ...common };
     }
     default:
       throw new Error(`未知のメッセージ種別: ${String(o['type'])}`);
@@ -198,7 +175,6 @@ export type ListCommands = (cwd: string) => Promise<{ commands: CommandInfo[]; m
 export const handleClientMsg = async (
   msg: ClientMsg,
   reply: (m: ServerMsg) => void,
-  claude: ClaudeManager,
   cli: CliManager,
   ctx: ConnCtx,
   listCommands: ListCommands,
@@ -227,7 +203,7 @@ export const handleClientMsg = async (
       });
       await cli.refresh();
       reply({ type: 'delete.done', clientRef: msg.clientRef, results });
-      reply({ type: 'sessions', items: await claude.list(cli.states()) });
+      reply({ type: 'sessions', items: await listSessionSummaries(cli.states()) });
       return reply({ type: 'tmux.sessions', items: await listTmuxSessions() });
     }
     case 'tmux.list':
@@ -272,7 +248,7 @@ export const handleClientMsg = async (
       return reply({ type: 'pong', serverTime: Date.now() });
     case 'sessions.list':
       await cli.refresh();
-      return reply({ type: 'sessions', items: await claude.list(cli.states()) });
+      return reply({ type: 'sessions', items: await listSessionSummaries(cli.states()) });
     case 'cli.watch':
       if (!ctx.watching.has(msg.sessionId)) {
         ctx.watching.add(msg.sessionId);
@@ -318,20 +294,6 @@ export const handleClientMsg = async (
     }
     case 'cli.permission':
       return cli.respond(msg.sessionId, msg.requestId, msg.decision, msg.message, msg.answers);
-    case 'live.open':
-      return reply({ type: 'live.opened', liveId: await claude.open(msg.sessionId, msg.cwd, msg.mode), clientRef: msg.clientRef });
-    case 'live.takeover':
-      return reply({ type: 'live.opened', liveId: await claude.takeover(msg.sessionId, msg.force, msg.mode), clientRef: msg.clientRef });
-    case 'live.input':
-      return claude.send(msg.liveId, msg.text);
-    case 'live.interrupt':
-      return claude.interrupt(msg.liveId);
-    case 'live.close':
-      return claude.close(msg.liveId);
-    case 'live.mode':
-      return claude.setMode(msg.liveId, msg.mode);
-    case 'permission.respond':
-      return claude.respond(msg.liveId, msg.requestId, msg.decision, msg.message, msg.answers);
   }
 };
 
