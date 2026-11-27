@@ -254,9 +254,11 @@ type Props = {
   requestSubagent: (agentId: string) => void;
   requestTaskOutput: (taskId: string) => void;
   stopTask: (taskId: string) => void;
+  expandSuggestion: () => void;
+  expandedSuggestion: { text: string; at: number } | null;
 };
 
-export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSend, onKeys, requestScreen, onResume, respond, commands, models, requestCommands, onMode, usage, onRefreshUsage, subagents, taskOutputs, requestSubagent, requestTaskOutput, stopTask }: Props) => {
+export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSend, onKeys, requestScreen, onResume, respond, commands, models, requestCommands, onMode, usage, onRefreshUsage, subagents, taskOutputs, requestSubagent, requestTaskOutput, stopTask, expandSuggestion, expandedSuggestion }: Props) => {
   const [showBg, setShowBg] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showMode, setShowMode] = useState(false);
@@ -411,6 +413,8 @@ export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSe
         commands={commands}
         requestCommands={requestCommands}
         suggestion={state?.status === 'idle' ? (state.suggestion ?? null) : null}
+        expandSuggestion={expandSuggestion}
+        expandedSuggestion={expandedSuggestion}
         mode={state?.mode ?? null}
         onModeClick={() => setShowMode(true)}
         usageLabel={usageLabelOf(state?.contextTokens ?? null, usage)}

@@ -146,6 +146,8 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
             requestSubagent={(agentId) => void send({ type: 'cli.subagent', sessionId: route.sessionId, agentId })}
             requestTaskOutput={(taskId) => void send({ type: 'cli.taskOutput', sessionId: route.sessionId, taskId })}
             stopTask={(taskId) => void send({ type: 'cli.stopTask', sessionId: route.sessionId, taskId })}
+            expandSuggestion={() => void send({ type: 'cli.expandSuggestion', sessionId: route.sessionId })}
+            expandedSuggestion={store.expandedSuggestion?.sessionId === route.sessionId ? store.expandedSuggestion : null}
             respond={(requestId, decision, message, answers) =>
               void send({
                 type: 'cli.permission',

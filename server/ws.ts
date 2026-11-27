@@ -70,6 +70,7 @@ export const parseClientMsg = (raw: string): ClientMsg => {
     case 'cli.watch':
     case 'cli.unwatch':
     case 'cli.commands':
+    case 'cli.expandSuggestion':
       return { type: o['type'], sessionId: reqStr(o, 'sessionId') };
     case 'cli.subagent':
       return { type: 'cli.subagent', sessionId: reqStr(o, 'sessionId'), agentId: reqId(o, 'agentId') };
@@ -172,6 +173,8 @@ export const handleClientMsg = async (
       const meta = await listCommands(st.cwd);
       return reply({ type: 'cli.commands', sessionId: msg.sessionId, items: meta.commands, models: meta.models });
     }
+    case 'cli.expandSuggestion':
+      return reply({ type: 'cli.suggestionText', sessionId: msg.sessionId, text: await cli.expandSuggestion(msg.sessionId) });
     case 'cli.mode':
       return cli.setMode(msg.sessionId, msg.mode);
     case 'cli.subagent':

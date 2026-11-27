@@ -110,6 +110,7 @@ export type ClientMsg =
   | { type: 'client.focus'; sessionId: string | null }
   | { type: 'cli.watch'; sessionId: string }
   | { type: 'cli.commands'; sessionId: string }
+  | { type: 'cli.expandSuggestion'; sessionId: string }
   | { type: 'cli.subagent'; sessionId: string; agentId: string }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string }
   | { type: 'cli.stopTask'; sessionId: string; taskId: string }
@@ -150,6 +151,7 @@ export type ServerMsg =
   | { type: 'usage'; usage: PlanUsage }
   | { type: 'cli.state'; cli: CliState }
   | { type: 'cli.ended'; sessionId: string }
+  | { type: 'cli.suggestionText'; sessionId: string; text: string }
   | { type: 'cli.subagent'; sessionId: string; agentId: string; messages: UiMessage[] }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string; text: string; truncated: boolean }
   | { type: 'cli.commands'; sessionId: string; items: CommandInfo[]; models: ModelOption[] }

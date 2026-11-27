@@ -65,13 +65,16 @@ type Props = {
   commands: CommandInfo[] | null;
   requestCommands: () => void;
   suggestion: string | null;
+  // 案が省略されている (… で終わる) ときに全文を取りに行く。届いた全文は expandedSuggestion で渡される
+  expandSuggestion: () => void;
+  expandedSuggestion: { text: string; at: number } | null;
   mode: string | null;
   onModeClick: () => void;
   usageLabel: string | null;
   onUsageClick: () => void;
 };
 
-export const CliComposer = ({ disabled, placeholder, running, onSend, onInterrupt, commands, requestCommands, suggestion, mode, onModeClick, usageLabel, onUsageClick }: Props) => {
+export const CliComposer = ({ disabled, placeholder, running, onSend, onInterrupt, commands, requestCommands, suggestion, expandSuggestion, expandedSuggestion, mode, onModeClick, usageLabel, onUsageClick }: Props) => {
   const [text, setText] = useState('');
   const [picker, setPicker] = useState(false);
   const [uploads, setUploads] = useState<Upload[]>([]);
@@ -88,6 +91,29 @@ export const CliComposer = ({ disabled, placeholder, running, onSend, onInterrup
   const insert = (s: string, atStart: boolean): void => {
     setText((t) => (atStart ? `${s}${t.replace(/^\/\S*\s*/, '')}` : t === '' || t.endsWith(' ') || t.endsWith('\n') ? `${t}${s}` : `${t} ${s}`));
     requestAnimationFrame(() => ref.current?.focus());
+  };
+
+  // 全文が届いたら入力欄に入れる (届くまでの間は案のボタンを無効にする)
+  const [expanding, setExpanding] = useState(false);
+  const seenExpanded = useRef(expandedSuggestion?.at ?? 0);
+  useEffect(() => {
+    if (expandedSuggestion === null || expandedSuggestion.at === seenExpanded.current) return;
+    seenExpanded.current = expandedSuggestion.at;
+    setExpanding(false);
+    if (text === '') insert(expandedSuggestion.text, false);
+  }, [expandedSuggestion]);
+  useEffect(() => {
+    if (!expanding) return;
+    const t = setTimeout(() => setExpanding(false), 5000); // 失敗時はエラー表示が出るので、ボタンだけ戻す
+    return () => clearTimeout(t);
+  }, [expanding]);
+  const applySuggestion = (s: string): void => {
+    if (!s.endsWith('\u2026')) {
+      insert(s, false);
+      return;
+    }
+    setExpanding(true);
+    expandSuggestion();
   };
 
   const submit = (): void => {
@@ -133,7 +159,7 @@ export const CliComposer = ({ disabled, placeholder, running, onSend, onInterrup
         </div>
       )}
       {suggestion !== null && text === '' && !disabled && (
-        <button type="button" class="suggestion" onClick={() => insert(suggestion, false)}>
+        <button type="button" class="suggestion" disabled={expanding} onClick={() => applySuggestion(suggestion)}>
           <span class="suggestion-label">提案</span>
           <span class="suggestion-text">{suggestion}</span>
         </button>

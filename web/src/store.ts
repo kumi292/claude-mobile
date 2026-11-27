@@ -29,6 +29,8 @@ export type Store = {
   subagents: Record<string, UiMessage[]>; // `${sessionId}:${agentId}`
   taskOutputs: Record<string, { text: string; truncated: boolean }>; // `${sessionId}:${taskId}`
   screen: Screen | null;
+  // 省略された「次の指示の案」の全文 (届いたら入力欄に入れる)
+  expandedSuggestion: { sessionId: string; text: string; at: number } | null;
   conn: Conn;
   home: string;
   sessions: SessionSummary[] | null;
@@ -56,6 +58,7 @@ export const initialStore: Store = {
   subagents: {},
   taskOutputs: {},
   screen: null,
+  expandedSuggestion: null,
   conn: 'connecting',
   home: '',
   sessions: null,
@@ -103,6 +106,8 @@ const onServer = (s: Store, msg: ServerMsg): Store => {
       return { ...s, taskOutputs: { ...s.taskOutputs, [`${msg.sessionId}:${msg.taskId}`]: { text: msg.text, truncated: msg.truncated } } };
     case 'cli.commands':
       return { ...s, commands: { ...s.commands, [msg.sessionId]: msg.items }, models: { ...s.models, [msg.sessionId]: msg.models } };
+    case 'cli.suggestionText':
+      return { ...s, expandedSuggestion: { sessionId: msg.sessionId, text: msg.text, at: Date.now() } };
     case 'cli.ended':
       return updateCli(s, msg.sessionId, (v) => ({ ...v, state: null }));
     case 'cli.messages':

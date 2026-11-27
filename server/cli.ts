@@ -126,6 +126,48 @@ const inputHasText = (styledScreen: string): boolean => {
   return false;
 };
 
+/** 入力欄に薄い色で出ている「次の指示の案」。画面幅に収まらないと CLI が末尾を "…" で省略する */
+const suggestionFromScreen = (styledScreen: string): string | null => {
+  const line = styledScreen.split('\n').slice(-8).find((l) => l.includes('\u276f')); // ❯
+  if (line === undefined) return null;
+  const after = line.slice(line.indexOf('\u276f') + 1);
+  // SGR ごとに分割し、薄い色で描かれた部分を集める
+  let dim = false;
+  let text = '';
+  for (const part of after.split(/(\u001b\[[0-9;]*m)/)) {
+    const sgr = part.match(/^\u001b\[([0-9;]*)m$/);
+    if (sgr !== null) {
+      const codes = sgr[1] ?? '';
+      if (codes === '' || codes === '0' || codes === '39' || codes === '22') dim = false;
+      if (/(^|;)2(;|$)/.test(codes) || /38;5;(23[6-9]|24\d|25[0-5])/.test(codes) || /(^|;)90(;|$)/.test(codes)) dim = true;
+      continue;
+    }
+    if (dim) text += part;
+  }
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t === '' ? null : t;
+};
+
+/**
+ * 入力欄に入っている文字 (通常色の部分) を読む。CLI は入力欄の中で折り返すので行をつなぎ直す。
+ * 折り返しで消えた空白は、前後が英数字のときだけ補う (英単語の途中での折り返しは区別できない)
+ */
+const inputTextFromScreen = (styledScreen: string): string => {
+  const strip = (l: string): string => l.replace(/\u001b\[[0-9;]*m/g, '');
+  const lines = styledScreen.split('\n');
+  const start = lines.findLastIndex((l) => l.includes('\u276f'));
+  if (start < 0) return '';
+  const parts: string[] = [];
+  for (let i = start; i < lines.length; i++) {
+    const plain = strip(lines[i] ?? '');
+    if (i > start && /^\s*─{5,}/.test(plain)) break;
+    parts.push((i === start ? plain.slice(plain.indexOf('\u276f') + 1) : plain).trim());
+  }
+  return parts
+    .filter((x) => x !== '')
+    .reduce((acc, cur) => (acc === '' ? cur : /[A-Za-z0-9.,!?)]$/.test(acc) && /^[A-Za-z0-9(]/.test(cur) ? `${acc} ${cur}` : `${acc}${cur}`), '');
+};
+
 /** 画面下部の処理中表示を読む。例: "✶ Razzle-dazzling… (15s · ↓ 1.1k tokens)" */
 const spinnerFromScreen = (screen: string): SpinnerInfo | null => {
   const lines = screen.split('\n').slice(-12).reverse();
@@ -499,27 +541,7 @@ export const createCliManager = (deps: CliManagerDeps) => {
   const readSuggestion = async (sessionId: string): Promise<void> => {
     const p = procs.get(sessionId);
     if (p?.pane == null) return;
-    const screen = await capturePane(p.pane.paneId, 0, true).catch(() => '');
-    const line = screen.split('\n').slice(-8).find((l) => l.includes('\u276f')); // ❯
-    let found: string | null = null;
-    if (line !== undefined) {
-      const after = line.slice(line.indexOf('\u276f') + 1);
-      // SGR ごとに分割し、薄い色で描かれた部分を集める
-      let dim = false;
-      let text = '';
-      for (const part of after.split(/(\u001b\[[0-9;]*m)/)) {
-        const sgr = part.match(/^\u001b\[([0-9;]*)m$/);
-        if (sgr !== null) {
-          const codes = sgr[1] ?? '';
-          if (codes === '' || codes === '0' || codes === '39' || codes === '22') dim = false;
-          if (/(^|;)2(;|$)/.test(codes) || /38;5;(23[6-9]|24\d|25[0-5])/.test(codes) || /(^|;)90(;|$)/.test(codes)) dim = true;
-          continue;
-        }
-        if (dim) text += part;
-      }
-      const t = text.replace(/\s+/g, ' ').trim();
-      if (t !== '') found = t;
-    }
+    const found = suggestionFromScreen(await capturePane(p.pane.paneId, 0, true).catch(() => ''));
     const prev = suggestionOf.get(sessionId) ?? null;
     if (found === prev) return;
     if (found === null) suggestionOf.delete(sessionId);
@@ -750,6 +772,30 @@ export const createCliManager = (deps: CliManagerDeps) => {
       if (m?.[1] === 'model' && m[2] !== undefined) modelOverride.set(sessionId, m[2]);
       if (m?.[1] === 'effort' && m[2] !== undefined && /^(low|medium|high|xhigh|max)$/.test(m[2])) effortOf.set(sessionId, m[2]);
       if (m !== null) publish();
+    },
+
+    /**
+     * 省略された「次の指示の案」の全文を取る。CLI の Tab で案を入力欄に入れ (入力欄では省略されない)、
+     * 読み取ってから入力欄を空に戻す
+     */
+    async expandSuggestion(sessionId: string): Promise<string> {
+      const paneId = paneOf(sessionId);
+      const before = await capturePane(paneId, 0, true);
+      if (inputHasText(before)) throw new Error('CLI の入力欄に文字が入っているため、案の全文を取れません');
+      if (suggestionFromScreen(before) === null) throw new Error('次の指示の案が表示されていません');
+      await sendKeys(paneId, ['Tab']);
+      let text = '';
+      for (let i = 0; i < 10 && text === ''; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        const screen = await capturePane(paneId, 0, true);
+        if (inputHasText(screen)) text = inputTextFromScreen(screen);
+      }
+      for (let i = 0; i < 20 && inputHasText(await capturePane(paneId, 0, true)); i++) {
+        await sendRawKeys(paneId, ['C-u', 'BSpace']);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      if (text === '') throw new Error('案の全文を読み取れませんでした');
+      return text;
     },
 
     async keys(target: CliTarget, keys: readonly AllowedKey[]): Promise<void> {
