@@ -1,3 +1,4 @@
+import { lastActivities } from './last-activity.ts';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -306,6 +307,8 @@ export const createClaudeManager = (deps: ClaudeManagerDeps) => {
     /** ディスク上のセッション一覧に、起動中の CLI (cliStates) と SDK セッションの情報を付ける */
     async list(cliStates: readonly CliState[]): Promise<SessionSummary[]> {
       const infos = await listSessions({ limit: 60 });
+      // 並びと「◯分前」は最後のメッセージの時刻で決める (ファイルの更新時刻は会話がなくても進む)
+      const lastAt = await lastActivities(infos.map((i) => i.sessionId));
       const liveBySession = new Map([...lives.values()].flatMap((l) => (l.sessionId === null ? [] : [[l.sessionId, l.liveId] as const])));
       const cliBySession = new Map(cliStates.map((c) => [c.sessionId, c]));
       const fromDisk = infos.map(
@@ -313,7 +316,7 @@ export const createClaudeManager = (deps: ClaudeManagerDeps) => {
           sessionId: i.sessionId,
           title: i.customTitle ?? i.summary ?? i.firstPrompt ?? '(無題)',
           cwd: i.cwd ?? null,
-          lastModified: i.lastModified,
+          lastModified: lastAt.get(i.sessionId) ?? i.lastModified,
           cli: cliBySession.get(i.sessionId) ?? null,
           liveId: liveBySession.get(i.sessionId) ?? null,
         }),
