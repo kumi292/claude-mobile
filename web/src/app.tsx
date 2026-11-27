@@ -182,6 +182,7 @@ const Main = ({ onUnauthorized }: { onUnauthorized: () => void }) => {
         return (
           <TerminalView
             key={`${route.session}:${route.window ?? ''}`}
+            shellHistory={store.shellHistory}
             session={route.session}
             window={route.window}
             cwd={store.tmuxSessions?.find((t) => t.name === route.session)?.cwd ?? null}

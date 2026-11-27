@@ -35,6 +35,7 @@ export type Store = {
   home: string;
   sessions: SessionSummary[] | null;
   tmuxSessions: TmuxSessionInfo[] | null;
+  shellHistory: { prefix: string; items: string[] } | null;
   lives: Record<string, LiveView>;
   current: string | null; // 表示中の liveId
   pendingOpen: string | null; // 応答待ちの live.open の clientRef
@@ -64,6 +65,7 @@ export const initialStore: Store = {
   home: '',
   sessions: null,
   tmuxSessions: null,
+  shellHistory: null,
   lives: {},
   current: null,
   pendingOpen: null,
@@ -108,6 +110,8 @@ const onServer = (s: Store, msg: ServerMsg): Store => {
       return { ...s, taskOutputs: { ...s.taskOutputs, [`${msg.sessionId}:${msg.taskId}`]: { text: msg.text, truncated: msg.truncated } } };
     case 'cli.commands':
       return { ...s, commands: { ...s.commands, [msg.sessionId]: msg.items }, models: { ...s.models, [msg.sessionId]: msg.models } };
+    case 'shell.history':
+      return { ...s, shellHistory: { prefix: msg.prefix, items: msg.items } };
     case 'tmux.sessions':
       return { ...s, tmuxSessions: msg.items };
     case 'tmux.created':

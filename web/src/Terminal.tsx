@@ -68,7 +68,60 @@ const HistoryView = ({ text, onClose }: { text: string; onClose: () => void }) =
   );
 };
 
+const CHIP_GAP = 6;
+const CHIP_PAD = 22; // 左右の余白と枠線
+const MAX_CHIPS = 6;
+const MIN_CHIPS = 3;
+/** 等幅フォント 13px での文字幅の目安 (全角は約2倍) */
+const textWidth = (s: string): number => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) < 0x2e80 ? 7.9 : 13.2), 0);
+
+/**
+ * 2行に収まるだけ候補を並べる (最大6個)。長いコマンドばかりで3個に満たないときは、
+ * 3個を半分幅に詰めて末尾を … で省略する
+ */
+const fitChips = (items: readonly string[], width: number): { list: string[]; compact: boolean } => {
+  let row = 0;
+  let x = 0;
+  let n = 0;
+  for (const it of items.slice(0, MAX_CHIPS)) {
+    const w = Math.min(width, CHIP_PAD + textWidth(it));
+    if (x > 0 && x + CHIP_GAP + w > width) {
+      row++;
+      x = 0;
+    }
+    if (row >= 2) break;
+    x += (x > 0 ? CHIP_GAP : 0) + w;
+    n++;
+  }
+  if (n >= MIN_CHIPS || items.length <= n) return { list: items.slice(0, n), compact: false };
+  return { list: items.slice(0, MIN_CHIPS), compact: true };
+};
+
+const HistoryChips = ({ items, onPick }: { items: readonly string[]; onPick: (cmd: string) => void }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    setWidth(el.clientWidth);
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const { list, compact } = fitChips(items, Math.max(0, width - 16));
+  return (
+    <div class={`term-chips ${compact ? 'compact' : ''}`} ref={ref}>
+      {list.map((c) => (
+        <button type="button" key={c} class="term-chip" onPointerDown={(e) => e.preventDefault()} onClick={() => onPick(c)} title={c}>
+          {c}
+        </button>
+      ))}
+    </div>
+  );
+};
+
 type Props = {
+  shellHistory: { prefix: string; items: string[] } | null;
   session: string;
   window: number | null;
   cwd: string | null;
@@ -78,7 +131,7 @@ type Props = {
   onBack: () => void;
 };
 
-export const TerminalView = ({ session, window: win, cwd, home, connected, send, onBack }: Props) => {
+export const TerminalView = ({ session, window: win, cwd, home, connected, send, onBack, shellHistory }: Props) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -95,6 +148,15 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
   const [history, setHistory] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const touchY = useRef<number | null>(null);
+  const [lineFocused, setLineFocused] = useState(false);
+
+  // 入力中の文字で始まる過去のコマンドを取る (空なら最近のコマンド)
+  useEffect(() => {
+    if (!lineFocused || !connected) return;
+    const t = setTimeout(() => send({ type: 'shell.history', prefix: line }), 120);
+    return () => clearTimeout(t);
+  }, [line, lineFocused, connected]);
+  const chips = lineFocused && !direct && shellHistory !== null && shellHistory.prefix === line ? shellHistory.items : [];
 
   const openHistory = (): void => {
     const id = idRef.current;
@@ -293,6 +355,15 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
         ))}
       </div>
       )}
+      {chips.length > 0 && (
+        <HistoryChips
+          items={chips}
+          onPick={(c) => {
+            setLine(c);
+            requestAnimationFrame(() => lineRef.current?.focus());
+          }}
+        />
+      )}
       {!direct && (
         <form
           class="term-line"
@@ -305,6 +376,8 @@ export const TerminalView = ({ session, window: win, cwd, home, connected, send,
             ref={lineRef}
             value={line}
             onInput={(e) => setLine(e.currentTarget.value)}
+            onFocus={() => setLineFocused(true)}
+            onBlur={() => setLineFocused(false)}
             placeholder="コマンドを入力"
             autocapitalize="off"
             autocorrect="off"

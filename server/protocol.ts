@@ -131,6 +131,7 @@ export type ClientMsg =
   | { type: 'term.resize'; termId: string; cols: number; rows: number }
   | { type: 'term.close'; termId: string }
   | { type: 'term.history'; termId: string }
+  | { type: 'shell.history'; prefix: string }
   | { type: 'cli.subagent'; sessionId: string; agentId: string }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string }
   | { type: 'cli.stopTask'; sessionId: string; taskId: string }
@@ -178,6 +179,8 @@ export type ServerMsg =
   | { type: 'term.exit'; termId: string; message: string }
   // 表示中のペインの履歴 (色付き。tmux が保持している分)
   | { type: 'term.history'; termId: string; text: string }
+  // ~/.zsh_history から、prefix で始まるコマンド (新しい順)
+  | { type: 'shell.history'; prefix: string; items: string[] }
   | { type: 'cli.subagent'; sessionId: string; agentId: string; messages: UiMessage[] }
   | { type: 'cli.taskOutput'; sessionId: string; taskId: string; text: string; truncated: boolean }
   | { type: 'cli.commands'; sessionId: string; items: CommandInfo[]; models: ModelOption[] }

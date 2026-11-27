@@ -4,6 +4,7 @@ import type { ClaudeManager } from './claude.ts';
 import type { CliManager } from './cli.ts';
 import { isAllowedKey } from './tmux.ts';
 import { listTmuxSessions, type TermManager } from './term.ts';
+import { searchHistory } from './history.ts';
 import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expandHome } from './claude.ts';
@@ -58,6 +59,11 @@ export const parseClientMsg = (raw: string): ClientMsg => {
       return { type: 'client.focus', sessionId: optStr(o, 'sessionId') };
     case 'tmux.list':
       return { type: 'tmux.list' };
+    case 'shell.history': {
+      const prefix = o['prefix'];
+      if (typeof prefix !== 'string' || prefix.length > 1000) throw new Error('prefix が不正です');
+      return { type: 'shell.history', prefix };
+    }
     case 'tmux.new':
       return { type: 'tmux.new', cwd: reqStr(o, 'cwd'), clientRef: reqStr(o, 'clientRef') };
     case 'term.open': {
@@ -187,6 +193,8 @@ export const handleClientMsg = async (
   term: TermManager,
 ): Promise<void> => {
   switch (msg.type) {
+    case 'shell.history':
+      return reply({ type: 'shell.history', prefix: msg.prefix, items: await searchHistory(msg.prefix) });
     case 'tmux.list':
       return reply({ type: 'tmux.sessions', items: await listTmuxSessions() });
     case 'tmux.new': {
