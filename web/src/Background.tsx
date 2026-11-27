@@ -17,6 +17,9 @@ const STATUS_TEXT: Record<string, string> = {
 };
 const statusText = (s: string): string => STATUS_TEXT[s] ?? s;
 
+/** 一覧に出すもの: 実行中のものだけ (完了・失敗・停止・終了・公開済みのアーティファクトは出さない) */
+export const visibleItems = (items: readonly BgItem[]): BgItem[] => items.filter((i) => i.status === 'running');
+
 export const runningCount = (items: readonly BgItem[]): number => items.filter((i) => i.status === 'running').length;
 
 /** 一定間隔で取り直す (実行中のあいだだけ) */
@@ -143,6 +146,7 @@ export const BackgroundSheet = ({ items, subagents, outputs, sessionId, requestS
   ];
   const agent = items.find((i) => i.kind === 'agent' && i.id === openAgent);
   const shell = items.find((i) => i.kind === 'shell' && i.id === openShell);
+  const shown = visibleItems(items);
   const icon = (k: BgItem['kind']) => (k === 'agent' ? 'agent' : k === 'shell' ? 'terminal' : 'external');
   return (
     <>
@@ -154,9 +158,9 @@ export const BackgroundSheet = ({ items, subagents, outputs, sessionId, requestS
               <button type="button" class="icon-btn" onClick={close} aria-label="閉じる"><Icon name="close" /></button>
             </div>
             <div class="sheet-body">
-              {items.length === 0 && <p class="muted small">このセッションにバックグラウンド処理はありません</p>}
+              {shown.length === 0 && <p class="muted small">実行中のバックグラウンド処理はありません</p>}
               {sections.map(({ kind, label }) => {
-                const list = items.filter((i) => i.kind === kind).reverse(); // 新しい順
+                const list = shown.filter((i) => i.kind === kind).reverse(); // 新しい順
                 if (list.length === 0) return null;
                 return (
                   <section key={kind}>

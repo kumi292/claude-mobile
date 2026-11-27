@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CommandInfo, ModelOption, PlanUsage, SelectableMode, UiBlock, UiMessage, UsageWindow } from '../../server/protocol.ts';
 import { Message, type ToolResult } from './Message.tsx';
-import { BackgroundSheet, runningCount } from './Background.tsx';
+import { BackgroundSheet, runningCount, visibleItems } from './Background.tsx';
 import { CliComposer, MODE_TEXT } from './CliComposer.tsx';
 import { Icon } from './Icon.tsx';
 import { ModeSwitch } from './ModeSwitch.tsx';
@@ -369,7 +369,7 @@ export const CliChat = ({ sessionId, view, home, connected, screen, onBack, onSe
             {state?.effort != null && <span class="model-effort">{state.effort}</span>}
           </button>
         )}
-        {(state?.background.length ?? 0) > 0 && (
+        {visibleItems(state?.background ?? []).length > 0 && (
           <button type="button" class="icon-btn bg-btn" onClick={() => setShowBg(true)} aria-label="バックグラウンド">
             <Icon name="layers" />
             {runningCount(state?.background ?? []) > 0 && <span class="bg-badge">{runningCount(state?.background ?? [])}</span>}
