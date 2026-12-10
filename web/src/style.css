@@ -130,6 +130,12 @@ button.small-btn { padding: 4px 10px; font-size: 0.85rem; }
 /* tmux 画面 */
 .screen-panel { border-top: 1px solid var(--border); background: var(--bg2); padding: 6px 8px 0; }
 .screen-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.screen-urls { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.screen-urls li { display: flex; align-items: center; gap: 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 4px 4px 8px; }
+.screen-urls a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; }
+.url-copy { flex: 0 0 auto; display: flex; padding: 6px 10px; border-radius: 6px; background: var(--accent); color: #fff; }
+.url-copy.done { background: #2ea043; }
+.url-copy.failed { background: #da3633; }
 .screen { margin: 0; height: 38vh; overflow: auto; background: var(--code-bg); color: var(--code-fg); font-family: ui-monospace, Menlo, monospace; font-size: 0.68rem; line-height: 1.3; padding: 6px 8px; border-radius: 6px; white-space: pre; }
 .keys { display: flex; gap: 4px; overflow-x: auto; padding: 6px 0; }
 .key { flex: 0 0 auto; min-width: 40px; padding: 8px 10px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); font-family: ui-monospace, Menlo, monospace; }

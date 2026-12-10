@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { CliTarget } from '../../server/protocol.ts';
+import { CopyButton } from './CopyButton.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 import { useClosable } from './motion.ts';
 import type { Screen } from './store.ts';
+import { extractUrls } from './urls.ts';
 
 const KEYS: { key: string; label: string; icon?: IconName }[] = [
   { key: 'Escape', label: 'Esc' },
@@ -47,6 +49,8 @@ export const ScreenPanel = ({ target, screen, request, sendKeys, onClose }: Prop
     if (el !== null) el.scrollTop = el.scrollHeight;
   }, [mine?.text]);
   const text = mine?.text.replace(/\s+$/, '') ?? '読み込み中…';
+  // 画面は1秒ごとに書き換わり、長い URL は折り返されるので、選択ではなくボタンでコピーする
+  const urls = mine === null ? [] : extractUrls(mine.text, mine.width);
   return (
     <div class={`screen-panel ${closing ? 'closing' : ''}`}>
       <div class="screen-head">
@@ -55,6 +59,16 @@ export const ScreenPanel = ({ target, screen, request, sendKeys, onClose }: Prop
           <button type="button" class="icon-btn" onClick={close} aria-label="閉じる"><Icon name="close" size={18} /></button>
         )}
       </div>
+      {urls.length > 0 && (
+        <ul class="screen-urls">
+          {urls.map((u) => (
+            <li key={u}>
+              <a href={u} target="_blank" rel="noopener noreferrer">{u}</a>
+              <CopyButton class="url-copy" text={u} label="URLをコピー" />
+            </li>
+          ))}
+        </ul>
+      )}
       <pre class="screen" ref={preRef}>{text}</pre>
       <div class="keys">
         {KEYS.map((k) => (
