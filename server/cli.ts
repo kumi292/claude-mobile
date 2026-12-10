@@ -411,6 +411,12 @@ export const createCliManager = (deps: CliManagerDeps) => {
       // 本文中に uuid を含む文字列があり得るので、正規表現ではなく最上位のフィールドを読む
       if (typeof rec['uuid'] === 'string' && !lineOf.has(rec['uuid'])) lineOf.set(rec['uuid'], line);
       if (rec['isSidechain'] !== true) bg.add(rec);
+      // Claude の処理中に届いた伝言は queued_command の添付として記録され、表示上は source_uuid のメッセージになる
+      const att = rec['attachment'];
+      if (rec['type'] === 'attachment' && isRecord(att) && att['type'] === 'queued_command' && isHiddenUserRecord(att)) {
+        if (typeof att['source_uuid'] === 'string') hidden.add(att['source_uuid']);
+        if (typeof rec['uuid'] === 'string') hidden.add(rec['uuid']);
+      }
       if (rec['type'] === 'user') {
         if (isHiddenUserRecord(rec) && typeof rec['uuid'] === 'string') hidden.add(rec['uuid']);
         const diffs = parseBashEditDiff(rec);
