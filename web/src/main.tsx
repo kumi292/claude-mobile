@@ -14,6 +14,14 @@ window.visualViewport?.addEventListener('resize', syncViewport);
 window.addEventListener('resize', syncViewport);
 syncViewport();
 
+// iOS のホーム画面アプリは、入力欄にフォーカスを残したまま別アプリへ移って戻ると、
+// 日本語キーボードの変換候補が出なくなることがある。裏に回るときにフォーカスを外しておく
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') return;
+  const el = document.activeElement;
+  if (el instanceof HTMLElement) el.blur();
+});
+
 // プッシュ通知用の Service Worker (HTTPS かつ対応ブラウザのみ)
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('/sw.js').catch((e: unknown) => console.error('service worker の登録に失敗', e));

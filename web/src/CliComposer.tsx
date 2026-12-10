@@ -88,6 +88,11 @@ export const CliComposer = ({ disabled, placeholder, running, onSend, onInterrup
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
+  // 再接続中などで無効になるとき、フォーカスを残すとキーボードだけが残り、変換候補が出ない状態になりうる
+  useEffect(() => {
+    if (disabled && document.activeElement === ref.current) ref.current?.blur();
+  }, [disabled]);
+
   const insert = (s: string, atStart: boolean): void => {
     setText((t) => (atStart ? `${s}${t.replace(/^\/\S*\s*/, '')}` : t === '' || t.endsWith(' ') || t.endsWith('\n') ? `${t}${s}` : `${t} ${s}`));
     requestAnimationFrame(() => ref.current?.focus());
